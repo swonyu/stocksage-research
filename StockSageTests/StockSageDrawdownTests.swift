@@ -10,7 +10,15 @@ struct StockSageDrawdownTests {
         let u = StockSageDrawdown.underwater([100, 110, 120, 130])
         #expect(u.series.allSatisfy { $0 == 0 })
         #expect(u.maxDrawdown == 0)
+        #expect(u.maxDrawdown.sign == .plus)
+        #expect(u.worstDepthText == "0%")
         #expect(u.longestUnderwaterBars == 0)
+    }
+
+    @Test func shallowDipsStayVisibleAfterRounding() {
+        #expect(StockSageDrawdown.underwater([100, 99.8, 100]).worstDepthText == "−0.20%")
+        #expect(StockSageDrawdown.underwater([100, 99.999]).worstDepthText == "under 0.01%")
+        #expect(StockSageDrawdown.underwater([10_000, 9_999]).worstDepthText == "−0.01%")
     }
 
     @Test func dipAndRecoveryMeasuresDepthAndDuration() {

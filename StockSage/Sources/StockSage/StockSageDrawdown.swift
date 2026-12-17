@@ -17,6 +17,13 @@ struct UnderwaterCurve: Sendable, Equatable {
     let longestUnderwaterBars: Int
 
     var isEmpty: Bool { series.isEmpty }
+
+    /// Preserve small losses without displaying a flat path as a negative zero.
+    nonisolated var worstDepthText: String {
+        guard maxDrawdown > 0 else { return "0%" }
+        let magnitude = String(format: "%.2f", maxDrawdown)
+        return magnitude == "0.00" ? "under 0.01%" : "−\(magnitude)%"
+    }
 }
 
 enum StockSageDrawdown {
@@ -35,8 +42,8 @@ enum StockSageDrawdown {
             if v > peak { peak = v }
             let dd = peak > 0 ? (v / peak - 1) * 100 : 0   // ≤ 0
             series.append(dd)
-            maxDD = Swift.max(maxDD, -dd)
             if dd < 0 {
+                maxDD = Swift.max(maxDD, -dd)
                 current += 1
                 longest = Swift.max(longest, current)
             } else {

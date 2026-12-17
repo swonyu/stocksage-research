@@ -6895,7 +6895,7 @@ struct MarketsView: View {
                             HStack {
                                 Text("Buy & hold underwater (5y)").font(.system(size: mvFont10, weight: .semibold)).foregroundStyle(.secondary)
                                 Spacer()
-                                Text(String(format: "worst −%.0f%% · longest %d bars under", u.maxDrawdown, u.longestUnderwaterBars))
+                                Text("worst \(u.worstDepthText) · longest \(u.longestUnderwaterBars) bars under")
                                     .font(.system(size: mvFont9, weight: .semibold)).foregroundStyle(DS.Palette.dangerSoft)
                             }
                             underwaterSparkline(u)
