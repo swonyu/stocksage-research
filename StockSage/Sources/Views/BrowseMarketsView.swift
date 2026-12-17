@@ -1,0 +1,241 @@
+import SwiftUI
+
+
+struct BrowseMarketsView: View {
+    @ObservedObject var store: StockSageStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var asset: AssetFilter = .all
+    /// The symbol currently being added (nil when idle). Drives the per-row spinner so
+    /// only the tapped row shows a ProgressView, not every untracked row simultaneously.
+    @State private var addingSymbol: String? = nil
+    /// Local copy of the add-symbol error, seeded only from adds performed in THIS sheet.
+    /// Prevents stale errors from the watchlist add box in MarketsView (which shares the
+    /// same store.addSymbolError) from appearing on sheet open (and vice versa on dismiss).
+    @State private var localAddError: String? = nil
+
+    @ScaledMetric(relativeTo: .caption2) private var bmFont11: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var bmFont12: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var bmFont13: CGFloat = 13
+    @ScaledMetric(relativeTo: .caption2) private var bmFont14: CGFloat = 14
+    @ScaledMetric(relativeTo: .caption2) private var bmFont15: CGFloat = 15
+
+    enum AssetFilter: String, CaseIterable, Identifiable {
+        case all = "All", stocks = "Stocks", etf = "ETFs", fx = "Forex", index = "Indices"
+        var id: String { rawValue }
+    }
+
+    /// Pure classifier (static so the data-driven filter list below is testable — the instance
+    /// method delegates). One rule per asset class, mirroring StockSageAllocation's suffix rules.
+    static func matches(_ s: StockSageSymbol, filter: AssetFilter) -> Bool {
+        let sym = s.symbol.uppercased()
+        switch filter {
+        case .all:    return true
+        case .fx:     return sym.hasSuffix("=X")
+        case .index:  return sym.hasPrefix("^")
+        case .etf:    return s.market.localizedCaseInsensitiveContains("ETF")
+        case .stocks: return !sym.hasSuffix("-USD") && !sym.hasSuffix("=X") && !sym.hasPrefix("^")
+                          && !s.market.localizedCaseInsensitiveContains("ETF")
+        }
+    }
+
+    private func matches(_ s: StockSageSymbol) -> Bool { Self.matches(s, filter: asset) }
+
+    static let availableFilters: [AssetFilter] = AssetFilter.allCases.filter { f in
+        f == .all || StockSageUniverse.catalog.contains { matches($0, filter: f) }
+    }
+
+    private var sections: [(market: String, rows: [StockSageSymbol])] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let base = q.isEmpty ? StockSageUniverse.catalog
+                             : StockSageUniverse.search(q, limit: StockSageUniverse.catalog.count)
+        let filtered = base.filter(matches)
+        return Dictionary(grouping: filtered, by: { $0.market })
+            .map { (market: $0.key, rows: $0.value.sorted { $0.symbol < $1.symbol }) }
+            .sorted { $0.market < $1.market }
+    }
+
+    var body: some View {
+        VStack(spacing: DS.Space.sm) {
+            #if os(iOS)
+            HStack {
+                Spacer(minLength: 0)
+                dismissButton
+            }
+            // Keep the close action available while all variable-height content scrolls.
+            // Large text and add errors must not consume the results viewport.
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    introduction
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    browseControls
+                    marketResults
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            #else
+            HStack(alignment: .top, spacing: 16) {
+                introduction
+                Spacer(minLength: 0)
+                dismissButton
+            }
+            browseControls
+            ScrollView { marketResults }
+            #endif
+        }
+        .padding(DS.Space.lg)
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 560, minHeight: 520, idealHeight: 600)
+        #endif
+        // System sheet chrome (macOS 27 overhaul): the opaque modalBG panel fought
+        // the native sheet material and mismatched OnboardingSheet, which already
+        // (correctly) defers to the system background. Dark is guaranteed by the
+        // app-level .preferredColorScheme(.dark).
+        // localAddError is seeded only by adds performed inside this sheet (see row Task),
+        // so it never shows a stale error from the watchlist box in MarketsView.
+        // Reset on appear so reopening the sheet starts clean.
+        .onAppear { localAddError = nil }
+    }
+
+    private var introduction: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Browse markets").font(.title2.weight(.semibold)).foregroundStyle(DS.Palette.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Text("\(StockSageUniverse.catalog.count) instruments · add companies to your watchlist.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var dismissButton: some View {
+        Button { dismiss() } label: {
+            Text("Done")
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                #endif
+        }
+            .buttonStyle(.bordered).tint(DS.Palette.accent)
+            .keyboardShortcut(.cancelAction).help("Close (Esc)")
+            .accessibilityIdentifier("browse.done")
+    }
+
+    private var browseControls: some View {
+        VStack(spacing: DS.Space.sm) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: bmFont12)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search symbol or market…", text: $query)
+                    #if os(iOS)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .textFieldStyle(.plain).font(.system(size: bmFont13))
+                    .accessibilityLabel("Search markets")
+                    .accessibilityIdentifier("browse.search")
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                            #endif
+                    }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear market search")
+                        .accessibilityIdentifier("browse.clear")
+                }
+            }
+            #if os(iOS)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 10).padding(.vertical, 2)
+            #else
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            #endif
+            .background(DS.Palette.surfaceAlt, in: RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Asset class").font(.caption2).foregroundStyle(.secondary)
+                DSSegmentPicker(cases: Self.availableFilters, selection: $asset) { $0.rawValue }
+                    .accessibilityLabel("Asset class")
+            }
+
+            if let err = localAddError {
+                Text(err).font(.caption2).foregroundStyle(DS.Palette.warningSoft).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var marketResults: some View {
+        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+            ForEach(sections, id: \.market) { section in
+                Section {
+                    ForEach(section.rows) { row(_for: $0) }
+                } header: {
+                    Text(section.market).font(.system(size: bmFont11, weight: .semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 3).padding(.horizontal, 4)
+                        .background(.ultraThinMaterial)
+                }
+            }
+            if sections.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No matching markets").font(.headline)
+                    Text("Try another symbol or market name, or clear your search.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 24)
+                .accessibilityIdentifier("browse.empty")
+            }
+        }
+    }
+
+    @ViewBuilder private func row(_for s: StockSageSymbol) -> some View {
+        let isTracked = store.isWatchlisted(s.symbol)
+        let isAdding = addingSymbol == s.symbol
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(s.symbol).font(.headline).foregroundStyle(DS.Palette.textPrimary)
+                Text(s.market).font(.caption).foregroundStyle(.secondary)
+                if let name = StockSageTadawulNames.displayLine(for: s.symbol) {
+                    Text(name).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("browse.identity.\(s.symbol)")
+            if isTracked {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: bmFont14)).foregroundStyle(DS.Palette.successSoft)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("\(s.symbol) is in your watchlist")
+            } else if isAdding {
+                // Per-row spinner: only the symbol being added shows a ProgressView.
+                // Other untracked rows show a disabled '+' while an add is in flight, so
+                // tapping '+' on AAPL no longer spins hundreds of unrelated rows.
+                ProgressView().controlSize(.small)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("Adding \(s.symbol)")
+            } else {
+                Button {
+                    Task {
+                        localAddError = nil
+                        addingSymbol = s.symbol
+                        localAddError = await store.addSymbol(s.symbol)
+                        addingSymbol = nil
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill").font(.system(size: bmFont15)).foregroundStyle(DS.Palette.accentText)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isAddingSymbol)   // disable other '+' buttons while one add is in flight
+                .accessibilityLabel("Add \(s.symbol), \(s.market)")
+            }
+        }
+        .padding(.vertical, 8).padding(.horizontal, 6)
+        .background(DS.Palette.surfaceAlt, in: RoundedRectangle(cornerRadius: DS.Radius.small))
+    }
+}
