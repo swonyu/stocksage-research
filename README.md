@@ -4,6 +4,8 @@ StockSage is a native SwiftUI workspace for keeping a watchlist, recording paper
 
 A fresh install starts with web access off. No credentials, market feeds, model weights, account records or precomputed results ship with the source. The app uses a separate bundle identifier, local storage and Keychain service names. It does not import data from another installation.
 
+[Walk through a drawdown by hand](docs/DRAWDOWN.md). In one sample, four observations sit below the peak. The longest run lasts three. Follow the same calculation from the Swift test to the app's backtest code.
+
 ## Check drawdown offline
 
 For `[100, 80, 90, 120]`, the [drawdown calculation](StockSage/Sources/StockSage/StockSageDrawdown.swift) returns `[0%, -20%, -10%, 0%]`. The series stays below its peak for two observations. Returning to the previous peak also ends a run, even without a new high.
@@ -14,11 +16,11 @@ Run the [sample cases](tools/CheckDrawdown.swift) from the repository root with 
 tools/check-drawdown.sh
 ```
 
-The [Swift Testing suite](StockSageTests/StockSageDrawdownTests.swift) also checks depth and duration in Xcode.
+Expect ten `PASS` lines. The [Swift Testing suite](StockSageTests/StockSageDrawdownTests.swift) also checks depth and duration in Xcode.
 
 ## Run on macOS
 
-Use an Apple silicon Mac with a current Xcode installation that includes a macOS 26.5 or newer SDK and Swift 6. Open `StockSage.xcodeproj`, choose the `StockSage` scheme and select **My Mac**. For local use, select **Sign to Run Locally** if Xcode requests a signing identity.
+Use an Apple silicon Mac running macOS 26.5 or later. Choose Xcode with Swift 6 and the macOS 26.5 SDK or newer. Open `StockSage.xcodeproj`, choose the `StockSage` scheme and select **My Mac**. For local use, select **Sign to Run Locally** if Xcode requests a signing identity.
 
 To explore without a provider, add a symbol to Watchlist. In **Library → Holdings & journal → Journal**, enter a fictional trade and inspect its details. You can also import a CSV or restore a backup you select. A watchlist symbol alone does not fetch prices when web access is off.
 
