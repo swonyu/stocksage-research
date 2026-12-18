@@ -127,9 +127,9 @@ struct StockSageHoldingOverlapTests {
     }
 
     @Test("the warning names the holding, the number, and why it matters")
-    func warningIsSpecific() {
+    func warningIsSpecific() throws {
         let w = H.warning(for: [H.Overlap(heldSymbol: "2222.SR", correlation: 0.91, crossMarket: true)])
-        let text = try! #require(w)
+        let text = try #require(w)
         #expect(text.contains("2222.SR"))
         #expect(text.contains("91%"))
         #expect(text.lowercased().contains("does not diversify"))

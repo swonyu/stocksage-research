@@ -37,10 +37,10 @@ struct StockSageVelocityHistoryTests {
         #expect(StockSageVelocityHistory.changeSinceLast([prev]) == nil)   // <2 → nil
     }
 
-    @Test func snapshotDecodesLegacyJSONWithoutSymbols() {
+    @Test func snapshotDecodesLegacyJSONWithoutSymbols() throws {
         // Migration safety: snapshots persisted before the symbol fields must still decode.
         let legacy = #"{"day":"2026-06-01","weeklyR":2.0}"#.data(using: .utf8)!
-        let s = try! JSONDecoder().decode(VelocitySnapshot.self, from: legacy)
+        let s = try JSONDecoder().decode(VelocitySnapshot.self, from: legacy)
         #expect(s.weeklyR == 2.0)
         #expect(s.bestSymbol == nil)
         #expect(s.fastestSymbol == nil)
@@ -124,7 +124,7 @@ struct StockSageVelocityHistoryTests {
     }
 
 
-    @Test func staleProcessSaveCannotDeleteAnotherDaysSnapshot() {
+    @Test func staleProcessSaveCannotDeleteAnotherDaysSnapshot() throws {
         let suite = "velocity.test.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -132,7 +132,7 @@ struct StockSageVelocityHistoryTests {
         let b = StockSageVelocityHistoryStore(defaults: defaults, key: "velocityHistory.v1")
         // Another process then lands an OLD day's snapshot on disk.
         let old = [VelocitySnapshot(day: "2026-07-01", weeklyR: 1.5, bestSymbol: "OLD", fastestSymbol: nil)]
-        defaults.set(try! JSONEncoder().encode(old), forKey: "velocityHistory.v1")
+        defaults.set(try JSONEncoder().encode(old), forKey: "velocityHistory.v1")
         b.record(weeklyR: 2.0)
         let final = StockSageVelocityHistoryStore(defaults: defaults, key: "velocityHistory.v1")
         #expect(final.series.contains { $0.day == "2026-07-01" && $0.weeklyR == 1.5 })

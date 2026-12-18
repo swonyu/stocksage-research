@@ -5,13 +5,16 @@ import Testing
 /// Shared, explicitly synthetic comparison provenance for offline native/history fixtures.
 extension StockSageResearchRanking.Receipt {
     @MainActor static func fixture(scan: StockSageHorizonResearch.Scan, symbols: [String],
-                                   horizon: StockSageHorizonResearch.Horizon, at: Date = Date()) -> Self {
+                                   horizon: StockSageHorizonResearch.Horizon, at: Date = Date()) throws -> Self {
         let candidates = scan.listings.map(\.ticker).filter {
             scan.results[$0]?.verdict?.action == .buy || scan.results[$0]?.verdict?.action == .strongBuy
         }.sorted()
-        let packets: [[String: Any]] = candidates.map { symbol in
-            let result = scan.results[symbol]!
-            let verdict = result.verdict!
+        var omitted: [String: Int] = [:]
+        let packets: [[String: Any]] = try candidates.map { symbol in
+            let result = try #require(scan.results[symbol])
+            let verdict = try #require(result.verdict)
+            try #require(omitted[symbol] == nil, "Duplicate fixture candidate")
+            omitted[symbol] = verdict.evidence.count
             var packet: [String: Any] = [
                 "symbol": symbol, "action": verdict.action.rawValue, "reason": verdict.reason,
                 "risk": verdict.risk, "evidence": verdict.evidence, "capturedAt": result.at.ISO8601Format(), "note": result.note,
@@ -27,14 +30,30 @@ extension StockSageResearchRanking.Receipt {
             }
             return packet
         }
-        let user = String(data: try! JSONSerialization.data(withJSONObject: ["horizon": horizon.rawValue, "candidates": packets], options: [.sortedKeys]), encoding: .utf8)!
+        let data = try JSONSerialization.data(withJSONObject: ["horizon": horizon.rawValue, "candidates": packets],
+                                              options: [.sortedKeys])
+        let user = String(decoding: data, as: UTF8.self)
         let round = StockSageResearchRanking.Round(candidateSymbols: candidates,
                                                   system: StockSageResearchRanking.instructions(horizon: horizon, version: 1),
                                                   user: user, symbols: symbols, model: "synthetic-test-fixture",
-                                                  omittedCitedFacts: Dictionary(uniqueKeysWithValues: candidates.map { ($0, scan.results[$0]!.verdict!.evidence.count) }))
+                                                  omittedCitedFacts: omitted)
         return .init(version: 1, method: StockSageResearchRanking.wholePoolMethod, horizon: horizon.rawValue,
                      candidateSymbols: candidates, symbols: symbols, model: "synthetic-test-fixture", at: at,
                      rounds: candidates.isEmpty ? [] : [round])
+    }
+}
+
+// The injected ranking callback is nonthrowing. A broken fixture must fail the test,
+// even when the scenario itself expects a ranking failure.
+extension Result where Success == StockSageResearchRanking.Receipt, Failure == StockSageResearchRanking.Failure {
+    @MainActor static func fixture(scan: StockSageHorizonResearch.Scan, symbols: [String],
+                                   horizon: StockSageHorizonResearch.Horizon, at: Date = Date()) -> Self {
+        do {
+            return .success(try .fixture(scan: scan, symbols: symbols, horizon: horizon, at: at))
+        } catch {
+            Issue.record(error, "Could not create the ranking fixture")
+            return .failure(.invalidCandidates)
+        }
     }
 }
 
@@ -140,7 +159,7 @@ extension StockSageResearchRanking.Receipt {
     }
 
     @Test func legacyRankingRoundOmitsNewDiagnosticFieldsAndReencodesIdentically() throws {
-        let receipt = Ranking.Receipt.fixture(scan: fixtureScan(["AAA", "BBB"]), symbols: ["AAA", "BBB"], horizon: .week, at: at)
+        let receipt = try Ranking.Receipt.fixture(scan: fixtureScan(["AAA", "BBB"]), symbols: ["AAA", "BBB"], horizon: .week, at: at)
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(receipt)
         #expect(!String(decoding: bytes, as: UTF8.self).contains("diagnostic"))
@@ -268,7 +287,7 @@ extension StockSageResearchRanking.Receipt {
     @Test func oneLargeCitationCannotTakeTheInitialEvidenceAllowanceOfOtherCandidates() async throws {
         let names = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
         var scan = fixtureScan(names)
-        let mandatory = Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
+        let mandatory = try Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
         let available = StockSageLocalModelServer.maximumUserBytes(system: mandatory.system, outputTokens: 256, contextTokens: 16_384)
             - mandatory.user.precomposedStringWithCanonicalMapping.utf8.count
         try #require(available > 1_000)
@@ -291,7 +310,7 @@ extension StockSageResearchRanking.Receipt {
     @Test func allOriginalCitationsRemainWhenTheFullEvidencePackFits() async throws {
         let names = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
         var scan = fixtureScan(names)
-        let mandatory = Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
+        let mandatory = try Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
         let available = StockSageLocalModelServer.maximumUserBytes(system: mandatory.system, outputTokens: 256, contextTokens: 16_384)
             - mandatory.user.precomposedStringWithCanonicalMapping.utf8.count
         try #require(available > 1_000)
@@ -405,7 +424,7 @@ extension StockSageResearchRanking.Receipt {
 
     @Test func receiptValidationRejectsMissingParticipantAndChangedProvenance() throws {
         let scan = fixtureScan(["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"])
-        let receipt = Ranking.Receipt.fixture(scan: scan, symbols: ["FFF", "AAA", "BBB", "CCC", "DDD"], horizon: .week, at: at)
+        let receipt = try Ranking.Receipt.fixture(scan: scan, symbols: ["FFF", "AAA", "BBB", "CCC", "DDD"], horizon: .week, at: at)
         #expect(Ranking.valid(receipt))
         let data = try JSONEncoder().encode(receipt)
         let original = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -466,7 +485,7 @@ extension StockSageResearchRanking.Receipt {
     @Test func everyFactClassSurvivesTheRankingTrimAndOmissionsAreSummarisedPerClass() async throws {
         let names = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
         var scan = fixtureScan(names)
-        let mandatory = Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
+        let mandatory = try Ranking.Receipt.fixture(scan: scan, symbols: Array(names.prefix(5)), horizon: .week, at: at).rounds[0]
         let available = StockSageLocalModelServer.maximumUserBytes(system: mandatory.system, outputTokens: 256, contextTokens: 16_384)
             - mandatory.user.precomposedStringWithCanonicalMapping.utf8.count
         try #require(available > 2_000)
@@ -569,7 +588,13 @@ extension StockSageResearchRanking.Receipt {
     private func symbols(in user: String) -> [String] { packets(in: user).compactMap { $0["symbol"] as? String } }
 
     private func response(_ symbols: [String]) -> StockSageLocalModelServer.CompletionResult {
-        let text = String(data: try! JSONSerialization.data(withJSONObject: ["symbols": symbols]), encoding: .utf8)!
-        return .success(.init(text: text, diagnostic: .init(finish: .stop), model: "actual-fixture-model"))
+        do {
+            let data = try JSONSerialization.data(withJSONObject: ["symbols": symbols])
+            return .success(.init(text: String(decoding: data, as: UTF8.self),
+                                  diagnostic: .init(finish: .stop), model: "actual-fixture-model"))
+        } catch {
+            Issue.record(error, "Could not encode the ranking response")
+            return .failure(.init(diagnostic: .init(category: .responseShape)))
+        }
     }
 }

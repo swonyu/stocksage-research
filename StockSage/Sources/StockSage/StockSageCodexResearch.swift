@@ -86,16 +86,16 @@ import Darwin
 
     private enum Rejection: Error { case unavailable, auth, isolation(IsolationCheck), model, output, overflow, interrupted }
     private static func digest(_ value: Data) -> String { SHA256.hash(data: value).map { String(format: "%02x", $0) }.joined() }
-    private static func quoted(_ value: String) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
+    private static func quoted(_ value: String) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
     }
 
-    private static func overrides(in directory: URL, disabledMCP: [String]) -> [String] {
-        let values = ["model=\(quoted(model))", "model_provider=\"openai\"", "model_reasoning_effort=\"ultra\"",
+    private static func overrides(in directory: URL, disabledMCP: [String]) throws -> [String] {
+        let values = ["model=\(try quoted(model))", "model_provider=\"openai\"", "model_reasoning_effort=\"ultra\"",
             "forced_login_method=\"chatgpt\"", "approval_policy=\"never\"", "project_doc_max_bytes=0",
             "web_search=\"disabled\"", "suppress_unstable_features_warning=true", "memories.use_memories=false", "memories.generate_memories=false",
             "developer_instructions=\"\"", "instructions=\"\"",
-            "model_instructions_file=\(quoted(directory.appendingPathComponent("instructions.md").path))",
+            "model_instructions_file=\(try quoted(directory.appendingPathComponent("instructions.md").path))",
             "default_permissions=\"research\"",
             "permissions.research.filesystem={\":minimal\"=\"read\",\":workspace_roots\"=\"read\"}",
             "permissions.research.network.enabled=false"]
@@ -219,7 +219,7 @@ import Darwin
             let initial = try rpcResult(await execute(["app-server"] + overrides(in: directory, disabledMCP: []), rpc: "config/read"))
             guard let initialConfig = initial["config"] as? [String: Any] else { throw Rejection.isolation(.metadataResponse) }
             let names = try verifyConfiguration(initialConfig, directory: directory, requireDisabledMCP: false)
-            let settings = overrides(in: directory, disabledMCP: names)
+            let settings = try overrides(in: directory, disabledMCP: names)
             isolationStage = .restrictedConfiguration
             let verified = try rpcResult(await execute(["app-server"] + settings, rpc: "config/read"))
             guard let verifiedConfig = verified["config"] as? [String: Any] else { throw Rejection.isolation(.metadataResponse) }

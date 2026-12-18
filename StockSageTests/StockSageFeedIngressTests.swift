@@ -805,7 +805,10 @@ struct StockSageFeedIngressTests {
                     #expect(idea.nbbo == nil && cost == base)
                 }
             }
-            if pass == 0 { unchanged = try #require(live.quotes[sentinels[0]]) }
+            if pass == 0 {
+                let initial = try #require(live.quotes[sentinels[0]])
+                unchanged = initial
+            }
             #expect(live.quotes[sentinels[0]] == unchanged)
         }
         #expect(visited == selected && selected.count == 4102)

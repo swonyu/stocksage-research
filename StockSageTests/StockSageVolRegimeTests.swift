@@ -41,20 +41,20 @@ struct StockSageVolRegimeTests {
 
     // MARK: - Tests
 
-    @Test func flatVolGivesPercentileNearHalfAndMultiplierOne() {
+    @Test func flatVolGivesPercentileNearHalfAndMultiplierOne() throws {
         // Flat-vol series: every 21-bar window has the same vol → percentile ≈ 0.5,
         // currentVol ≈ medianVol → multiplier ≈ 1.0 (no brake when calm).
         let closes = flatCloses(count: 300)
-        let result = try! #require(VR.regime(closes: closes))
+        let result = try #require(VR.regime(closes: closes))
         // Percentile should be near the middle of [0,1].
         #expect(result.percentile >= 0.3 && result.percentile <= 0.7)
         // Multiplier should be 1.0 (no brake when vol is at its own median).
         #expect(abs(result.sizingMultiplier - 1.0) < 0.01)
     }
 
-    @Test func lowThenHighVolGivesElevatedPercentileAndReducedMultiplier() {
+    @Test func lowThenHighVolGivesElevatedPercentileAndReducedMultiplier() throws {
         let closes = lowThenHighVolCloses()
-        let result = try! #require(VR.regime(closes: closes))
+        let result = try #require(VR.regime(closes: closes))
         // Latest window is high vol — should rank near top of history.
         #expect(result.percentile > 0.7)
         // Multiplier must be strictly below 1.
@@ -133,12 +133,12 @@ struct StockSageVolRegimeTests {
         #expect(VR.sizingMultiplier(percentile: 1.0, currentVol: 0.6, medianVol: 0.2) > 0.25)    // ratio 3.0: above the floor
     }
 
-    @Test func regimeSizingMultiplierNeverBelowFloorEndToEnd() {
+    @Test func regimeSizingMultiplierNeverBelowFloorEndToEnd() throws {
         // The floor must hold through the full regime() pipeline, not just the pure helper.
         // The low→very-high vol tail (~8% → ~63% annualized, ratio ≫ 4×) drives the absolute
         // brake well below 0.25; the pipeline must clamp to the floor (never 0, never negative).
         let closes = lowThenHighVolCloses()
-        let result = try! #require(VR.regime(closes: closes))
+        let result = try #require(VR.regime(closes: closes))
         #expect(result.sizingMultiplier >= 0.25 - 1e-12)   // floor respected end-to-end
         #expect(result.sizingMultiplier < 1.0)             // brake genuinely engaged (non-vacuous)
     }

@@ -1409,7 +1409,10 @@ struct StockSageAIAssessmentTests {
         #expect(try contract(frozen) == contract(evidenceFirst))
         for version in A.PromptVersion.allCases {
             #expect(A.responseSchema(facts: [], version: version) == nil)
-            for _ in 0..<5 { #expect(A.responseSchema(facts: facts, version: version) == A.responseSchema(facts: facts, version: version)) }
+            let baseline = try #require(A.responseSchema(facts: facts, version: version))
+            for _ in 0..<5 {
+                #expect(A.responseSchema(facts: facts, version: version) == baseline)
+            }
         }
     }
 

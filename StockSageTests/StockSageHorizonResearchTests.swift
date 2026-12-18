@@ -40,8 +40,9 @@ import Testing
         let completedWeek = reopened.completedScan(horizon: .week)?.run
         defer { research.stop() }
         var prepared: [String] = [], calls: [String] = []
+        let week = try #require(research.scans[.week])
         let resumed = research.start([.week, .fortnight], allowed: { true }, universe: { .init(names) },
-            configurationID: identity, resuming: try #require(research.scans[.week]), makeAnalysis: { item in
+            configurationID: identity, resuming: week, makeAnalysis: { item in
                 prepared.append(item.ticker)
                 return { horizon in
                     calls.append(item.ticker + ":" + horizon.rawValue)
@@ -333,7 +334,7 @@ import Testing
                 let old = original.results[listing.ticker]!, current = scan.results[listing.ticker]!
                 #expect(current.at == old.at && current.verdict == old.verdict && current.facts == old.facts)
             }
-            return .success(.fixture(scan: scan, symbols: ["S499", "S498", "S497", "S496", "S000"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["S499", "S498", "S497", "S496", "S000"], horizon: horizon)
         })
         try #require(retry)
         for _ in 0..<500 where research.running != nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -483,8 +484,13 @@ import Testing
         let research = R(history: history)
         let started = research.start(.week, allowed: { true }, universe: { .init([listing("AAA")]) }, rank: { scan, horizon in
             // The checkpoint remains writable; only the history writer fails.
-            try! FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
-            return ranked ? .success(.fixture(scan: scan, symbols: ["AAA"], horizon: horizon)) : .failure(.unavailable)
+            do {
+                try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+            } catch {
+                Issue.record(error, "Could not set up the history write failure")
+                return .failure(.unavailable)
+            }
+            return ranked ? .fixture(scan: scan, symbols: ["AAA"], horizon: horizon) : .failure(.unavailable)
         }, analyze: { _ in
             .init(verdict: .init(action: ranked ? .buy : .hold, reason: "Case", risk: "Risk", evidence: ["F1"]), facts: ["Original"], note: "Original", model: "fixture")
         })
@@ -523,7 +529,7 @@ import Testing
                 // Preserve the full checkpoint while only the small history-record write fails.
                 do { try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true) }
                 catch { Issue.record("Could not inject the isolated history-lock failure: \(error)"); return .failure(.unavailable) }
-                return .success(.fixture(scan: scan, symbols: ["AAA"], horizon: horizon))
+                return .fixture(scan: scan, symbols: ["AAA"], horizon: horizon)
             }, analyze: { _ in
                 .init(verdict: .init(action: .buy, reason: "Original case", risk: "Original risk", evidence: ["F1"]),
                     facts: ["Original evidence"], note: "Original capture", model: "fixture")
@@ -540,7 +546,7 @@ import Testing
         let restarted = research.start(requested, allowed: { true }, universe: {
             selections += 1; return .init([listing("BBB")])
         }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: ["BBB"], horizon: horizon))
+            .fixture(scan: scan, symbols: ["BBB"], horizon: horizon)
         }, analyze: { _, _ in
             analyses += 1
             return .init(verdict: .init(action: .buy, reason: "New case", risk: "New risk", evidence: ["F1"]),
@@ -635,7 +641,7 @@ import Testing
                 #expect(scan.results[item.ticker]?.at == originalScan.results[item.ticker]?.at)
                 #expect(scan.results[item.ticker]?.facts == originalScan.results[item.ticker]?.facts)
             }
-            return .success(.fixture(scan: scan, symbols: ["ZZZ", "EEE", "DDD", "CCC", "BBB"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["ZZZ", "EEE", "DDD", "CCC", "BBB"], horizon: horizon)
         }
         try #require(retry)
         let duplicate = restored.retryTopFive(.fortnight, allowed: { true }, rank: { _, _ in Issue.record("Duplicate retry"); return .failure(.unavailable) })
@@ -664,7 +670,7 @@ import Testing
         var allowed = true
         let retry = research.retryTopFive(.week, allowed: { allowed }) { scan, horizon in
             await withCheckedContinuation { held = $0 }
-            return .success(.fixture(scan: scan, symbols: ["AAA"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["AAA"], horizon: horizon)
         }
         try #require(retry)
         for _ in 0..<100 where held == nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -685,7 +691,7 @@ import Testing
         let started = research.start(R.Horizon.allCases, allowed: { true }, universe: {
             selections += 1; return .init(names)
         }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: ["AAPL", "MSFT"], horizon: horizon))
+            .fixture(scan: scan, symbols: ["AAPL", "MSFT"], horizon: horizon)
         }, analyze: { item, horizon in
             if horizon == .week { captures += 1 }
             let verdict = StockSageAIAssessment.Verdict(action: .buy, reason: "Fixture", risk: "Fixture", evidence: ["F1"])
@@ -725,7 +731,7 @@ import Testing
         var resume: CheckedContinuation<Void, Never>?
         let started = owner.start(R.Horizon.allCases, allowed: { true }, universe: { .init([listing("AAPL")]) }, rank: { scan, horizon in
             if horizon == .fortnight { await withCheckedContinuation { resume = $0 } }
-            return .success(.fixture(scan: scan, symbols: ["AAPL"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["AAPL"], horizon: horizon)
         }, analyze: { _, horizon in
             .init(verdict: .init(action: .buy, reason: "Case", risk: "Risk", evidence: ["F1"]), facts: ["Captured fact"], note: horizon.rawValue, model: "fixture")
         })
@@ -750,7 +756,7 @@ import Testing
         defer { research.stop(); held?.resume() }
         let started = research.start(.week, allowed: { allowed }, universe: { .init([listing("AAPL")]) }, rank: { scan, horizon in
             await withCheckedContinuation { held = $0 }
-            return .success(.fixture(scan: scan, symbols: ["AAPL"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["AAPL"], horizon: horizon)
         }, analyze: { _ in
             .init(verdict: .init(action: .buy, reason: "Case", risk: "Risk", evidence: ["F1"]), facts: ["Dated fact"], note: "Fixture", model: "fixture")
         })
@@ -788,7 +794,7 @@ import Testing
         var held: CheckedContinuation<Void, Never>?
         defer { research.stop(); held?.resume() }
         let started = research.start(.week, allowed: { true }, universe: { .init([listing("AAPL")]) }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: ["AAPL"], horizon: horizon))
+            .fixture(scan: scan, symbols: ["AAPL"], horizon: horizon)
         }, analyze: { _ in
             .init(verdict: .init(action: .buy, reason: "Case", risk: "Risk", evidence: ["F1"]), facts: ["Original fact"], note: "Original")
         })
@@ -812,7 +818,7 @@ import Testing
         #expect(retained.status.contains("Earlier scan data retained"))
     }
 
-    @Test func filtersKeepAllChecksAndTopFiveUsesOnlyCompletedComparisonOrder() {
+    @Test func filtersKeepAllChecksAndTopFiveUsesOnlyCompletedComparisonOrder() throws {
         var scan = R.Scan()
         scan.listings = ["BUY1", "HOLD", "STRONG1", "INCOMPLETE", "STRONG2", "BUY2",
                          "STRONG3", "BUY3", "SELL", "AVOID", "REDUCE", "UNCHECKED"].map { listing($0) }
@@ -840,7 +846,7 @@ import Testing
         let originalListings = scan.listings
         let originalResults = Set(scan.results.keys)
         let ranked = ["BUY3", "STRONG2", "BUY1", "STRONG3", "STRONG1"]
-        scan.ranking = .fixture(scan: scan, symbols: ranked, horizon: .week)
+        scan.ranking = try .fixture(scan: scan, symbols: ranked, horizon: .week)
         #expect(scan.topBuys.map(\.ticker) == ranked, "A later Buy may rank above earlier Strong Buys")
         #expect(Panel.filteredListings(scan, search: " \n").map(\.ticker) == ranked)
         #expect(Panel.filteredListings(scan, search: " buy1 ").map(\.ticker) == ["BUY1"])
@@ -875,7 +881,7 @@ import Testing
     }
 
     @Test(arguments: 0..<5)
-    func fewerThanFiveBuysAreNeverFilledWithOtherActions(count: Int) {
+    func fewerThanFiveBuysAreNeverFilledWithOtherActions(count: Int) throws {
         var scan = R.Scan()
         scan.listings = (0..<count).map { listing("BUY\($0)") } + [listing("HOLD"), listing("MISSING")]
         for item in scan.listings where item.ticker.hasPrefix("BUY") {
@@ -883,7 +889,7 @@ import Testing
         }
         scan.results["HOLD"] = .init(verdict: .init(action: .hold, reason: "Fixture", risk: "Fixture", evidence: ["F1"]), note: "Fixture")
         scan.results["MISSING"] = .init(note: "No opinion")
-        scan.ranking = .fixture(scan: scan, symbols: (0..<count).map { "BUY\($0)" }, horizon: .week)
+        scan.ranking = try .fixture(scan: scan, symbols: (0..<count).map { "BUY\($0)" }, horizon: .week)
         #expect(scan.topBuys.map(\.ticker) == (0..<count).map { "BUY\($0)" })
     }
 
@@ -893,7 +899,7 @@ import Testing
         let names = [listing("AAPL"), listing("MSFT"), listing("NVDA")]
         for horizon in R.Horizon.allCases {
             let started = research.start(horizon, allowed: { true }, universe: { .init(names) }, rank: { scan, horizon in
-                .success(.fixture(scan: scan, symbols: horizon == .week ? ["MSFT"] : ["AAPL"], horizon: horizon))
+                .fixture(scan: scan, symbols: horizon == .week ? ["MSFT"] : ["AAPL"], horizon: horizon)
             }, analyze: { item in
                 let action: TradeAdvice.Action = horizon == .week
                     ? (item.ticker == "MSFT" ? .buy : .hold)
@@ -1614,7 +1620,7 @@ import Testing
         #expect(!R.Horizon.fortnight.instructions.contains("next trading week"))
     }
     #if os(macOS)
-    @Test func emptyResearchPresentationSeparatesWaitingFailureAndFilters() {
+    @Test func emptyResearchPresentationSeparatesWaitingFailureAndFilters() throws {
         typealias Panel = StockSageResearchModesPanel
         var scan = R.Scan()
         #expect(Panel.emptyState(for: scan, isRunning: false).title == "Your research starts here")
@@ -1632,7 +1638,7 @@ import Testing
         #expect(Panel.emptyState(for: scan, isRunning: true).title == "Strict picks after the full scan")
         #expect(Panel.emptyState(for: scan, isRunning: false).title == "Scan stopped before comparison")
         scan.results["AAPL"] = .init(verdict: .init(action: .buy, reason: "Fixture", risk: "Fixture", evidence: ["F1"]), note: "Fixture")
-        scan.ranking = .fixture(scan: scan, symbols: ["AAPL"], horizon: .week)
+        scan.ranking = try .fixture(scan: scan, symbols: ["AAPL"], horizon: .week)
         #expect(Panel.emptyState(for: scan, isRunning: false, search: "MSFT").title == "No matching strict picks")
         #expect(scan.status == "Scan incomplete: listing directory could not be verified.")
     }
@@ -2147,7 +2153,7 @@ import Testing
                 #expect(active == 0 && calls.count == names.count * 2)
                 #expect(scan.results.count == names.count && scan.listings == names)
                 comparisons += 1
-                return .success(.fixture(scan: scan, symbols: Array(names.reversed().prefix(5)).map(\.ticker), horizon: horizon))
+                return .fixture(scan: scan, symbols: Array(names.reversed().prefix(5)).map(\.ticker), horizon: horizon)
             }, parallelism: { capacity }, makeAnalysis: { item in
                 prepared.append(item.ticker)
                 let capturedAt = Date()

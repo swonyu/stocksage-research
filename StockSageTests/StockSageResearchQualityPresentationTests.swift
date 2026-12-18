@@ -7,7 +7,11 @@ struct StockSageResearchQualityPresentationTests {
     typealias Q = StockSageResearchQualityPresentation
     typealias A = StockSageAIAssessment
 
-    private let at = try! Date.ISO8601FormatStyle().parse("2026-09-16T12:00:00Z")
+    private let at: Date
+
+    init() throws {
+        at = try Date.ISO8601FormatStyle().parse("2026-09-16T12:00:00Z")
+    }
 
     private func report(_ state: A.QualityReport.State,
                         findings: [A.QualityReport.Finding] = [],
@@ -92,22 +96,22 @@ struct StockSageResearchQualityPresentationTests {
     }
 
     // The two class counts have different denominators and must never be merged into one number.
-    @Test func capturedAndOfferedClassCountsAreReportedSeparately() {
+    @Test func capturedAndOfferedClassCountsAreReportedSeparately() throws {
         let state = Q.state(for: prediction(quality: report(.verified, offered: 4, classCounts: ["technical": 3, "insider": 1]),
                                             receipt: coverage(["technical": 5, "insider": 1, "news": 2])))
         let rows = state.classCoverage
-        let technical = try! #require(rows.first { $0.factClass == "technical" })
+        let technical = try #require(rows.first { $0.factClass == "technical" })
         #expect(technical.captured == 5 && technical.offered == 3 && technical.trimmed == 2)
         // A class captured but entirely trimmed away must still appear, not silently vanish.
-        let news = try! #require(rows.first { $0.factClass == "news" })
+        let news = try #require(rows.first { $0.factClass == "news" })
         #expect(news.captured == 2 && news.offered == 0 && news.trimmed == 2)
     }
 
     // A legacy receipt that predates classCounts must read as unknown, never as zero facts.
-    @Test func aReceiptWithoutRecordedClassCountsReadsAsUnknownNotZero() {
+    @Test func aReceiptWithoutRecordedClassCountsReadsAsUnknownNotZero() throws {
         let state = Q.state(for: prediction(quality: report(.verified, offered: 4, classCounts: ["technical": 4]),
                                             receipt: coverage(nil)))
-        let technical = try! #require(state.classCoverage.first { $0.factClass == "technical" })
+        let technical = try #require(state.classCoverage.first { $0.factClass == "technical" })
         #expect(technical.captured == nil && technical.offered == 4)
         #expect(technical.trimmed == nil, "Trim is unknowable when the captured count was never recorded")
     }

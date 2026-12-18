@@ -94,7 +94,7 @@ import Testing
         scroll.contentView.scroll(to: NSPoint(x: 0, y: initialY))
         scroll.reflectScrolledClipView(scroll.contentView)
         var reachedEnd = false
-        for page in 1...8 {
+        for _ in 1...8 {
             try await Task.sleep(for: .milliseconds(100))
             host.view.layoutSubtreeIfNeeded()
             window.displayIfNeeded()

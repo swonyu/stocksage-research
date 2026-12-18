@@ -51,13 +51,13 @@ struct StockSageVolStabilityTests {
 
     // MARK: - Test 1: Constant-vol series → CoV ≈ 0, band == .steady, sizingReliability ≈ 1
 
-    @Test func constantVolSeriesIsSteadyAndFullyReliable() {
+    @Test func constantVolSeriesIsSteadyAndFullyReliable() throws {
         // 200 closes from fixed ±0.01 returns — every 21-bar rolling window sees identical vol.
         let c = flatVolCloses(magnitude: 0.01, bars: 200)
         #expect(c.count >= 21 + 126)
 
         let vs = VS.volStability(closes: c)
-        let result = try! #require(vs)
+        let result = try #require(vs)
 
         #expect(result.coeffOfVariation < 0.02)   // constant-vol series should have CoV ≈ 0
         #expect(result.band == .steady)
@@ -67,12 +67,12 @@ struct StockSageVolStabilityTests {
 
     // MARK: - Test 2: Alternating calm/violent series → high CoV, band == .erratic, reliability < steady
 
-    @Test func alternatingCalmViolentSeriesIsErraticAndLessReliable() {
+    @Test func alternatingCalmViolentSeriesIsErraticAndLessReliable() throws {
         let calmCloses = flatVolCloses(magnitude: 0.01, bars: 200)
         let violentCloses = alternatingVolCloses(calmMag: 0.002, violentMag: 0.05, blockLen: 25, cycles: 4, totalBars: 200)
 
-        let steadyResult = try! #require(VS.volStability(closes: calmCloses))
-        let erraticResult = try! #require(VS.volStability(closes: violentCloses))
+        let steadyResult = try #require(VS.volStability(closes: calmCloses))
+        let erraticResult = try #require(VS.volStability(closes: violentCloses))
 
         #expect(erraticResult.coeffOfVariation > 0.35)   // calm/violent alternating series should have CoV > 0.35
         #expect(erraticResult.band == .erratic)
@@ -160,9 +160,9 @@ struct StockSageVolStabilityTests {
 
     // MARK: - Test 5: caveat and note are non-empty
 
-    @Test func caveatAndNoteNonEmpty() {
+    @Test func caveatAndNoteNonEmpty() throws {
         let c = flatVolCloses(magnitude: 0.01, bars: 165)
-        let result = try! #require(VS.volStability(closes: c))
+        let result = try #require(VS.volStability(closes: c))
 
         #expect(!result.caveat.isEmpty)
         #expect(!result.note.isEmpty)
@@ -173,16 +173,16 @@ struct StockSageVolStabilityTests {
 
     // MARK: - Test 6 (invariant): band thresholds are consistent with CoV
 
-    @Test func bandThresholdsAreConsistentWithCoV() {
+    @Test func bandThresholdsAreConsistentWithCoV() throws {
         // Constant-vol → CoV ≈ 0 → must be steady (< 0.15).
         let steadyCloses = flatVolCloses(magnitude: 0.01, bars: 200)
-        let s = try! #require(VS.volStability(closes: steadyCloses))
+        let s = try #require(VS.volStability(closes: steadyCloses))
         #expect(s.coeffOfVariation < 0.15)   // steady-case CoV must be < 0.15
         #expect(s.band == .steady)
 
         // Alternating calm/violent → CoV > 0.35 → must be erratic.
         let erraticCloses = alternatingVolCloses(calmMag: 0.002, violentMag: 0.05, blockLen: 25, cycles: 3, totalBars: 200)
-        let e = try! #require(VS.volStability(closes: erraticCloses))
+        let e = try #require(VS.volStability(closes: erraticCloses))
         #expect(e.coeffOfVariation >= 0.35)   // erratic-case CoV must be ≥ 0.35
         #expect(e.band == .erratic)
     }

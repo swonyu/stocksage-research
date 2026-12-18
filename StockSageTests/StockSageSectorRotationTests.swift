@@ -80,29 +80,29 @@ struct StockSageSectorRotationTests {
 
     // MARK: - Exclusions
 
-    @Test func openTradesAreExcludedFromTheAverage() {
+    @Test func openTradesAreExcludedFromTheAverage() throws {
         var trades = (0..<5).map { closedTrade("AAPL", exitR: 1.0, day: $0) }
         trades.append(contentsOf: (0..<10).map { _ in openTrade("AAPL") })   // opens must not dilute avgR
-        let sig = try! #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
+        let sig = try #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
         #expect(abs(sig.avgR - 1.0) < 1e-9)
         #expect(sig.trades == 5)
     }
 
-    @Test func undefinedRTradesAreExcludedFromTheAverage() {
+    @Test func undefinedRTradesAreExcludedFromTheAverage() throws {
         var trades = (0..<5).map { closedTrade("AAPL", exitR: 1.0, day: $0) }
         trades.append(contentsOf: (0..<10).map { _ in undefinedRTrade("AAPL") })   // entry==stop → realizedR nil
-        let sig = try! #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
+        let sig = try #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
         #expect(abs(sig.avgR - 1.0) < 1e-9)
         #expect(sig.trades == 5)
     }
 
     // MARK: - Honesty caveat / lag disclosure
 
-    @Test func caveatIsAlwaysPresentAndNamesTheLag() {
+    @Test func caveatIsAlwaysPresentAndNamesTheLag() throws {
         #expect(!SR.caveat.isEmpty)
         #expect(SR.caveat.contains("LAGGING"))
         let trades = (0..<5).map { closedTrade("AAPL", exitR: 1.0, day: $0) }
-        let sig = try! #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
+        let sig = try #require(SR.signal(for: "AAPL", allTrades: trades, minTrades: 5))
         #expect(sig.caveat == SR.caveat)
         #expect(!sig.note.isEmpty)
     }

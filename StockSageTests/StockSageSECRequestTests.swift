@@ -148,14 +148,14 @@ struct StockSageSECRequestTests {
         }
     }
 
-    @Test @MainActor func filingsRejectErrorBodiesAndNonpositiveLimits() async {
+    @Test @MainActor func filingsRejectErrorBodiesAndNonpositiveLimits() async throws {
         for status in [403, 429] {
             let map = D.CIKMap { Self.response($0, Self.tickers) }
             let result = await D.recentFilings(for: "TEST", map: map,
                 transport: { Self.response($0, Self.filings, status: status) }, allowed: { true })
             #expect(result.isEmpty)
         }
-        let root = try! JSONSerialization.jsonObject(with: Self.filings) as! [String: Any]
+        let root = try #require(try JSONSerialization.jsonObject(with: Self.filings) as? [String: Any])
         for limit in [-1, 0] { #expect(D.parseFilings(root, cik: "0000000123", limit: limit).isEmpty) }
     }
 

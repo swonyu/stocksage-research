@@ -16,11 +16,11 @@ struct StockSageReturnShapeTests {
     }
 
     // Symmetric returns → skew ≈ 0, isLeftTailed == false.
-    @Test func symmetricReturnsHaveZeroSkewAndNoLeftTail() {
+    @Test func symmetricReturnsHaveZeroSkewAndNoLeftTail() throws {
         // 40 returns alternating +1% / −1% → mean ≈ 0, distribution symmetric.
         let rets = (0..<40).map { $0 % 2 == 0 ? 0.01 : -0.01 }
         let shape = RS.returnShape(closes: closes(fromReturns: rets))
-        let s = try! #require(shape)
+        let s = try #require(shape)
         #expect(abs(s.skewness) < 0.2)
         #expect(s.isLeftTailed == false)
         #expect(!s.caveat.isEmpty)   // caveat-presence
@@ -28,11 +28,11 @@ struct StockSageReturnShapeTests {
 
     // A few large NEGATIVE jumps among small positives → skew < 0, left-tailed,
     // downside95 > 0 and downside95 ≥ |median day|.
-    @Test func negativeJumpsAmongSmallPositivesAreLeftTailed() {
+    @Test func negativeJumpsAmongSmallPositivesAreLeftTailed() throws {
         var rets = [Double](repeating: 0.002, count: 36)   // small positives
         rets[7] = -0.12; rets[18] = -0.15; rets[29] = -0.10   // a few big down-days
         let shape = RS.returnShape(closes: closes(fromReturns: rets))
-        let s = try! #require(shape)
+        let s = try #require(shape)
         #expect(s.skewness < 0)
         #expect(s.isLeftTailed == true)
         #expect(s.downside95 > 0)
@@ -49,9 +49,9 @@ struct StockSageReturnShapeTests {
     // isLeftTailed must be FALSE. A regression to the old skew-only threshold makes it TRUE and
     // fails HERE — this is the only test that pins the 2% downside floor. Hand-derived in
     // derive_leftrail.swift (returnShape's exact population-variance skew + percentile).
-    @Test func strongNegativeSkewWithTinyDownsideIsNotLeftTailed() {
+    @Test func strongNegativeSkewWithTinyDownsideIsNotLeftTailed() throws {
         let rets = [Double](repeating: 0.005, count: 37) + [Double](repeating: -0.015, count: 3)
-        let s = try! #require(RS.returnShape(closes: closes(fromReturns: rets)))
+        let s = try #require(RS.returnShape(closes: closes(fromReturns: rets)))
         #expect(s.skewness < -0.5)                    // skew clause SATISFIED (≈ −3.227)
         #expect(s.downside95 <= 0.02)                 // downside clause FAILS (≈ 0.015)
         #expect(abs(s.downside95 - 0.015) < 1e-6)     // exact downside pin
@@ -75,10 +75,10 @@ struct StockSageReturnShapeTests {
     }
 
     // Invariants: downside95 non-negative; worstDay ≤ −downside95 (most-negative ≤ the threshold).
-    @Test func downsideInvariantsHold() {
+    @Test func downsideInvariantsHold() throws {
         var rets = [Double](repeating: 0.003, count: 35)
         rets[10] = -0.08; rets[25] = -0.11
-        let s = try! #require(RS.returnShape(closes: closes(fromReturns: rets)))
+        let s = try #require(RS.returnShape(closes: closes(fromReturns: rets)))
         #expect(s.downside95 >= 0)                          // non-negative
         #expect(s.worstDay <= -s.downside95 + 1e-12)        // min(returns) ≤ −percentile(0.05)
     }

@@ -408,7 +408,7 @@ struct StockSageIOSPresentationTests {
         // Use the same injected offline seam as the existing Mac presentation tests.
         let started = research.start(horizon, allowed: { true }, universe: { .init(listings, receipt: receipt) },
             rank: { scan, horizon in
-                .success(.fixture(scan: scan, symbols: ["RKLB", "AAPL", "MSFT", "NVDA", "AMD"], horizon: horizon))
+                .fixture(scan: scan, symbols: ["RKLB", "AAPL", "MSFT", "NVDA", "AMD"], horizon: horizon)
             },
             analyze: { item in
                 analyses += 1

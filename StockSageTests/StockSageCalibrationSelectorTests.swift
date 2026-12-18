@@ -149,7 +149,7 @@ struct StockSageCalibrationSelectorTests {
 
     // MARK: - 4. Selector conservative contract: identity is the floor for thin splits
 
-    @Test func selectorPicksIdentityWhenNoCandidateBeatsNoCalibration() {
+    @Test func selectorPicksIdentityWhenNoCandidateBeatsNoCalibration() throws {
         let saved = Cal.candidateSelectorEnabled; defer { Cal.candidateSelectorEnabled = saved }
         Cal.candidateSelectorEnabled = true
 
@@ -159,7 +159,7 @@ struct StockSageCalibrationSelectorTests {
             tinyOutcomes.append((conviction: s, won: i % 2 == 0))
         }
         // outer minSamples=30 passes (43 ≥ 30); selector's split gives train=29 < 30 → thin identity.
-        let calTiny = try! #require(Cal.fit(tinyOutcomes, minSamples: 30),
+        let calTiny = try #require(Cal.fit(tinyOutcomes, minSamples: 30),
                                     "n=43 must produce the thin identity floor, not nil")
         #expect(calTiny.method == .identity)   // still identity provenance → renders "assumed" (F02)
         #expect(calTiny.sampleSize == 43)

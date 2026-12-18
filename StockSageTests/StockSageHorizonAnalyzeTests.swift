@@ -53,7 +53,7 @@ struct StockSageHorizonAnalyzeTests {
         defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: directory) }
         let store = StockSageStore(defaults: defaults, heldSymbols: { [] })
         let gathered = await Research.gather(Self.listing(), store: store, key: "fixture", allowed: { true },
-            historyTransport: { Self.ok(Self.historyPayload(), $0) },
+            historyTransport: { Self.ok(try Self.historyPayload(), $0) },
             benzingaSnapshot: { symbol, at in .init(symbol: symbol, capturedAt: at, credentialGeneration: nil, pages: []) },
             newsObservation: { _, _, _ in .init(attempts: []) },
             nextEarnings: { _, at in .init(outcome: .answered(nil), checkedAt: at, recordedAt: at) },
@@ -174,10 +174,21 @@ struct StockSageHorizonAnalyzeTests {
 
     // MARK: Fixtures
 
+    // Transport errors can be expected in a negative test. Always report malformed
+    // fixture data separately, even if the production transport catches the error.
+    private static func encodePayload(_ payload: [String: Any]) throws -> Data {
+        do {
+            return try JSONSerialization.data(withJSONObject: payload)
+        } catch {
+            Issue.record(error, "Could not encode the injected transport payload")
+            throw error
+        }
+    }
+
     /// A Massive daily-aggregate payload through the latest ended session.
     /// Prices trend gently so indicators are well defined.
     private static func historyPayload(ticker: String = "ACME", baseClose: Double = 40,
-                                       bars: Int = 90, endingDaysAgo: Int = 1) -> Data {
+                                       bars: Int = 90, endingDaysAgo: Int = 1) throws -> Data {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         var lastDay = calendar.date(byAdding: .day, value: -endingDaysAgo,
@@ -197,7 +208,7 @@ struct StockSageHorizonAnalyzeTests {
                          "o": close - 0.20, "h": close + 0.35, "l": close - 0.40,
                          "c": close, "v": 1_500_000 + Double(index) * 1_000])
         }
-        return try! JSONSerialization.data(withJSONObject: [
+        return try encodePayload([
             "status": "OK", "ticker": ticker, "adjusted": true,
             "resultsCount": rows.count, "results": rows,
         ])
@@ -214,9 +225,9 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     /// A well-formed four-key verdict citing the first offered fact.
-    private static func verdictPayload(action: String = "Hold") -> Data {
+    private static func verdictPayload(action: String = "Hold") throws -> Data {
         let json = #"{"evidence":["F1"],"action":"\#(action)","reason":"qualitative case","risk":"qualitative counter-case"}"#
-        return try! JSONSerialization.data(withJSONObject: [
+        return try encodePayload([
             "model": StockSageModelHarnessTests.ollamaFixtureModel,
             "message": ["content": json],
             "done_reason": "stop",
@@ -224,7 +235,7 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     private func run(listing: Research.Listing = StockSageHorizonAnalyzeTests.listing(),
-                     history: Data = StockSageHorizonAnalyzeTests.historyPayload(),
+                     history: Data? = nil,
                      historyStatus: Int = 200,
                      isOllama: Bool = true,
                      horizon: Research.Horizon = .week,
@@ -238,7 +249,8 @@ struct StockSageHorizonAnalyzeTests {
                      filings: @escaping (String, Date) async -> StockSageDisclosureService.FilingsObservation = { _, at in .init(checkedAt: at, outcome: .unavailable(.unreachable), filings: []) },
                      modelIdentity: String? = nil,
                      model: @escaping (URLRequest) async throws -> (Data, URLResponse)
-                     ) async -> Research.Result {
+                     ) async throws -> Research.Result {
+        let history = try history ?? Self.historyPayload()
         let config = Server.config(url: isOllama ? StockSageModelHarnessTests.ollamaFixtureURL : Server.lmStudioURL,
                                    model: modelIdentity ?? (isOllama ? StockSageModelHarnessTests.ollamaFixtureModel : Server.gemmaModel))!
         let suiteName = "stocksage.horizon.analyze.\(UUID().uuidString)"
@@ -273,10 +285,10 @@ struct StockSageHorizonAnalyzeTests {
             evidenceIsCurrent: { _ in true })
     }
 
-    @Test func insufficientHistoryReportsActualBarCountWithoutRequestingModel() async {
-        let result = await run(history: Self.historyPayload(bars: 18), model: {
+    @Test func insufficientHistoryReportsActualBarCountWithoutRequestingModel() async throws {
+        let result = try await run(history: Self.historyPayload(bars: 18), model: {
             Issue.record("Insufficient history must not reach the model")
-            return Self.ok(Self.verdictPayload(), $0)
+            return Self.ok(try Self.verdictPayload(), $0)
         })
         #expect(result.verdict == nil && result.note.contains("18 daily bars") && result.note.contains("at least 30"))
         #expect(result.qualityReport?.state == .dataUnavailable && result.inferenceProfile == nil)
@@ -289,7 +301,7 @@ struct StockSageHorizonAnalyzeTests {
         let store = StockSageStore(defaults: defaults, heldSymbols: { [] })
         var historyCalls = 0, newsCalls = 0, earningsCalls = 0, filingsCalls = 0, snapshotCalls = 0, insiderCalls = 0
         let gathered = await Research.gather(Self.listing(), store: store, key: "fixture", allowed: { true },
-            historyTransport: { historyCalls += 1; return Self.ok(Self.historyPayload(), $0) },
+            historyTransport: { historyCalls += 1; return Self.ok(try Self.historyPayload(), $0) },
             benzingaSnapshot: { symbol, at in snapshotCalls += 1; return .init(symbol: symbol, capturedAt: at, credentialGeneration: nil, pages: []) },
             newsObservation: { _, _, _ in newsCalls += 1; return .init(attempts: []) },
             nextEarnings: { _, at in earningsCalls += 1; return .init(outcome: .answered(nil), checkedAt: at, recordedAt: at) },
@@ -309,7 +321,7 @@ struct StockSageHorizonAnalyzeTests {
         let diagnostics = StockSageResearchDiagnostics(directory: directory)
         for horizon in Research.Horizon.allCases {
             results.append(await Research.assess(capture, horizon: horizon, config: config, isOllama: true, allowed: { true },
-                modelTransport: { request in prompts.append(String(decoding: request.httpBody ?? Data(), as: UTF8.self)); return Self.ok(Self.verdictPayload(), request) },
+                modelTransport: { request in prompts.append(String(decoding: request.httpBody ?? Data(), as: UTF8.self)); return Self.ok(try Self.verdictPayload(), request) },
                 evidenceIsCurrent: { _ in true }, diagnostics: diagnostics))
         }
         #expect(prompts.count == 2 && prompts[0].contains("1–7 trading days") && prompts[1].contains("7–14 trading days"))
@@ -352,7 +364,7 @@ struct StockSageHorizonAnalyzeTests {
             allowed: { true }, modelTransport: { request in
                 let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
                 #expect(body.contains("Strict qualification v1") && body.contains("no critical unresolved data gap"))
-                return Self.ok(Self.verdictPayload(action: "Buy"), request)
+                return Self.ok(try Self.verdictPayload(action: "Buy"), request)
             }, evidenceIsCurrent: { _ in true }, qualify: true)
         let strict = await strictAnalysis(.fortnight)
         let qualified = try #require(strict.qualification)
@@ -378,12 +390,12 @@ struct StockSageHorizonAnalyzeTests {
             allowed: { true }, modelTransport: { request in
                 #expect(String(decoding: request.httpBody ?? Data(), as: UTF8.self) == prompts[0],
                         "An unchanged capture/config must produce byte-identical requests")
-                return Self.ok(Self.verdictPayload(), request)
+                return Self.ok(try Self.verdictPayload(), request)
             }, evidenceIsCurrent: { _ in true })
         #expect(replay.verdict == results[0].verdict && replay.inferenceProfile == results[0].inferenceProfile)
         #expect(replay.qualityReport == results[0].qualityReport)
         let staleOwner = await Research.assess(capture, horizon: .fortnight, config: config, isOllama: true, allowed: { true },
-            modelTransport: { Issue.record("Obsolete evidence cannot reach the model"); return Self.ok(Self.verdictPayload(), $0) }, evidenceIsCurrent: { _ in false })
+            modelTransport: { Issue.record("Obsolete evidence cannot reach the model"); return Self.ok(try Self.verdictPayload(), $0) }, evidenceIsCurrent: { _ in false })
         #expect(staleOwner.verdict == nil)
         #expect(staleOwner.qualityReport?.state == .dataUnavailable && staleOwner.inferenceProfile == nil)
         #expect(!capture.isFresh(at: capture.at.addingTimeInterval(301)))
@@ -413,7 +425,7 @@ struct StockSageHorizonAnalyzeTests {
                 companyObservations: [:], historyTransport: { request in
                     providerCalls[symbol + ".history", default: 0] += 1
                     #expect(request.url?.path.contains("/\(symbol)/") == true)
-                    return Self.ok(Self.historyPayload(ticker: symbol, baseClose: baseClose), request)
+                    return Self.ok(try Self.historyPayload(ticker: symbol, baseClose: baseClose), request)
                 }, benzingaSnapshot: { ticker, at in
                     #expect(ticker == symbol)
                     providerCalls[symbol + ".benzinga", default: 0] += 1
@@ -461,7 +473,7 @@ struct StockSageHorizonAnalyzeTests {
                     maximumActiveModels = max(maximumActiveModels, activeModels)
                     defer { activeModels -= 1 }
                     await withCheckedContinuation { held[key] = $0 }
-                    return Self.ok(Self.verdictPayload(), request)
+                    return Self.ok(try Self.verdictPayload(), request)
                 }, evidenceIsCurrent: { _ in true })
         }
 
@@ -517,19 +529,19 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test(arguments: [false, true]) func companyFallbackDistinguishesFreshFromStaleDuringThrottle(stale: Bool) async throws {
         var calls = 0
-        let result = await run(supplemental: { symbol, at in .init(symbol: symbol, capturedAt: at, credentialGeneration: nil, pages: [
+        let result = try await run(supplemental: { symbol, at in .init(symbol: symbol, capturedAt: at, credentialGeneration: nil, pages: [
             .init(query: .init(product: .news, subject: symbol, from: nil, through: nil), checkedAt: at, credentialGeneration: nil,
                 status: .unavailable(.throttled), records: [], excludedCount: 0, hasMore: false)]) },
             company: [.insider: .init(symbol: "ACME", feed: .insider,
                 checkedAt: Date().addingTimeInterval(stale ? -172_800 : -1), outcome: .answered, event: nil)],
-            model: { calls += 1; return Self.ok(Self.verdictPayload(), $0) })
+            model: { calls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(calls == (stale ? 0 : 1))
         #expect((result.verdict == nil) == stale)
     }
 
     @Test func researchCollectsInsiderEvidenceWithoutABoardObservation() async throws {
         var symbols: [String] = []
-        let result = await run(insider: { symbol, at in
+        let result = try await run(insider: { symbol, at in
             symbols.append(symbol)
             let events = (1...3).map { index in
                 StockSageMassiveEvents.Event(id: "same-accession", symbol: symbol, feed: .insider, date: at,
@@ -537,7 +549,7 @@ struct StockSageHorizonAnalyzeTests {
             }
             return .init(symbol: symbol, feed: .insider, checkedAt: at, outcome: .answered, event: events[0],
                 insiderEvents: events, insiderOmittedRecordCount: 2)
-        }, model: { Self.ok(Self.verdictPayload(), $0) })
+        }, model: { Self.ok(try Self.verdictPayload(), $0) })
         #expect(symbols == ["ACME"] && result.verdict != nil)
         #expect(result.facts.filter { $0.contains("Form 4 sale filed") }.count == 3)
         #expect(result.coverage.first { $0.source == "Massive/SEC Form 4" }?.state == .answered)
@@ -548,7 +560,7 @@ struct StockSageHorizonAnalyzeTests {
     func insiderPurchasesAndSalesSurviveRealAssessmentAndRejection(rejected: Bool) async throws {
         typealias E = StockSageMassiveEvents
         var transactions: [E.InsiderTransaction] = []
-        let result = await run(insider: { symbol, at in
+        let result = try await run(insider: { symbol, at in
             // The query occurs AFTER capture began, as it does with a real provider.
             let events = [E.InsiderTransaction.Direction.purchase, .sale].enumerated().map { index, direction in
                 let transaction = E.InsiderTransaction(direction: direction,
@@ -569,7 +581,7 @@ struct StockSageHorizonAnalyzeTests {
                 return Self.ok(try JSONSerialization.data(withJSONObject: ["model": StockSageModelHarnessTests.ollamaFixtureModel,
                     "message": ["content": "invalid research answer"], "done_reason": "stop"]), request)
             }
-            return Self.ok(Self.verdictPayload(action: "Buy"), request)
+            return Self.ok(try Self.verdictPayload(action: "Buy"), request)
         })
         #expect((result.verdict == nil) == rejected)
         #expect(result.insiderTransactions == transactions, "Fresh records queried during capture must not disappear")
@@ -594,7 +606,7 @@ struct StockSageHorizonAnalyzeTests {
     // call site ever passed the packet, so every shipped receipt recorded nil and could not prove
     // which evidence was offered. A benchmark score is not valid without that anchor.
     @Test func anAcceptedResearchReceiptProvesWhichEvidencePacketWasOffered() async throws {
-        let result = await run(model: { Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(model: { Self.ok(try Self.verdictPayload(), $0) })
         try #require(result.verdict != nil)
         let receipt = try #require(result.evidenceReceipt)
         #expect(receipt.packetVersion == StockSageAIAssessment.EvidencePacket.currentVersion)
@@ -606,28 +618,28 @@ struct StockSageHorizonAnalyzeTests {
         #expect(counts.keys.allSatisfy { StockSageAIAssessment.FactClass(rawValue: $0) != nil })
     }
 
-    @Test func stoppedResearchCannotCollectInsiderEvidenceOrPublishALateObservation() async {
+    @Test func stoppedResearchCannotCollectInsiderEvidenceOrPublishALateObservation() async throws {
         var calls = 0, modelCalls = 0
-        let blocked = await run(allowed: { false }, insider: { symbol, at in
+        let blocked = try await run(allowed: { false }, insider: { symbol, at in
             calls += 1
             return .init(symbol: symbol, feed: .insider, checkedAt: at, outcome: .answered, event: nil)
-        }, model: { modelCalls += 1; return Self.ok(Self.verdictPayload(), $0) })
+        }, model: { modelCalls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(blocked.verdict == nil && calls == 0 && modelCalls == 0)
         var active = true
-        let stopped = await run(allowed: { active }, insider: { symbol, at in
+        let stopped = try await run(allowed: { active }, insider: { symbol, at in
             calls += 1; active = false
             return .init(symbol: symbol, feed: .insider, checkedAt: at, outcome: .answered, event: nil)
-        }, model: { modelCalls += 1; return Self.ok(Self.verdictPayload(), $0) })
+        }, model: { modelCalls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(stopped.verdict == nil && calls == 1 && modelCalls == 0)
     }
 
     @Test func coverageKeepsMixedNewsPartialAndUniqueCompanyFamilies() async throws {
         let at = Date().addingTimeInterval(-1)
-        let result = await run(news: { _ in .init(attempts: [
+        let result = try await run(news: { _ in .init(attempts: [
             .init(provider: .benzinga, checkedAt: at, status: .answered),
             .init(provider: .massive, checkedAt: at.addingTimeInterval(0.1), status: .unavailable(.transport))]) },
             company: [.insider: .init(symbol: "ACME", feed: .insider, checkedAt: at, outcome: .answered, event: nil)],
-            model: { Self.ok(Self.verdictPayload(), $0) })
+            model: { Self.ok(try Self.verdictPayload(), $0) })
         let news = try #require(result.coverage.first { $0.source == "Recent news" })
         #expect(news.state == .partial && news.checkedAt == at)
         #expect(result.coverage.filter { $0.source == "Massive/SEC Form 4" }.count == 1)
@@ -637,8 +649,8 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func suppressedEarningsDoesNotInventANewProviderCheck() async throws {
         let origin = Date().addingTimeInterval(-30)
-        let result = await run(earningsReceipt: { _, at in .init(outcome: .notRequested, checkedAt: nil, recordedAt: at,
-            notRequestedReason: .priorAuthenticationRejection(checkedAt: origin)) }, model: { Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(earningsReceipt: { _, at in .init(outcome: .notRequested, checkedAt: nil, recordedAt: at,
+            notRequestedReason: .priorAuthenticationRejection(checkedAt: origin)) }, model: { Self.ok(try Self.verdictPayload(), $0) })
         let coverage = try #require(result.coverage.first { $0.source == "Next earnings" })
         #expect(coverage.state == .unchecked && coverage.checkedAt == nil)
         #expect(result.facts.contains { $0.contains("not requested") && $0.contains(origin.ISO8601Format()) })
@@ -661,7 +673,7 @@ struct StockSageHorizonAnalyzeTests {
     @Test func independentEarningsAndSECChecksKeepDatesAndDoNotClaimDocumentContents() async throws {
         let future = Date().addingTimeInterval(7 * 86_400)
         var earningsCalls = 0, filingsCalls = 0
-        let result = await run(next: { symbol, _ in
+        let result = try await run(next: { symbol, _ in
             earningsCalls += 1; #expect(symbol == "ACME")
             return .answered(.init(date: future, confirmed: false))
         }, filings: { symbol, at in
@@ -669,7 +681,7 @@ struct StockSageHorizonAnalyzeTests {
             return .init(checkedAt: at, outcome: .answered,
                 filings: [.init(accessionNumber: "0000000001-26-000001", form: "8-K", filingDate: at.addingTimeInterval(-86_400),
                     acceptedAt: at.addingTimeInterval(-82_000), items: ["2.02"], documentURL: nil)])
-        }, model: { Self.ok(Self.verdictPayload(), $0) })
+        }, model: { Self.ok(try Self.verdictPayload(), $0) })
         #expect(earningsCalls == 1 && filingsCalls == 1 && result.verdict != nil)
         let facts = result.facts.joined(separator: "\n")
         #expect(facts.contains(future.ISO8601Format()) && facts.contains("projected, not announced"))
@@ -680,12 +692,12 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func providerEmptyIsAnsweredAndRevocationStopsLaterDependencies() async throws {
         var allowed = true, filingsCalls = 0, modelCalls = 0
-        _ = await run(allowed: { allowed }, next: { _, _ in allowed = false; return .answered(nil) },
+        _ = try await run(allowed: { allowed }, next: { _, _ in allowed = false; return .answered(nil) },
             filings: { _, at in filingsCalls += 1; return .init(checkedAt: at, outcome: .answered, filings: []) },
-            model: { modelCalls += 1; return Self.ok(Self.verdictPayload(), $0) })
+            model: { modelCalls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(filingsCalls == 0 && modelCalls == 0)
-        let empty = await run(next: { _, _ in .answered(nil) }, filings: { _, at in .init(checkedAt: at, outcome: .answered, filings: []) },
-            model: { Self.ok(Self.verdictPayload(), $0) })
+        let empty = try await run(next: { _, _ in .answered(nil) }, filings: { _, at in .init(checkedAt: at, outcome: .answered, filings: []) },
+            model: { Self.ok(try Self.verdictPayload(), $0) })
         #expect(empty.verdict != nil)
         #expect(empty.facts.contains { $0.contains("no scheduled date in the queried") })
         #expect(empty.coverage.first { $0.source == "Next earnings" }?.state == .answered)
@@ -693,40 +705,40 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     @Test func acceptedSECFilingCanCarryTheNextBusinessDate() async throws {
-        let result = await run(filings: { _, at in .init(checkedAt: at, outcome: .answered,
+        let result = try await run(filings: { _, at in .init(checkedAt: at, outcome: .answered,
             filings: [.init(accessionNumber: "PUBLIC-TODAY", form: "8-K", filingDate: at.addingTimeInterval(86_400),
                 acceptedAt: at.addingTimeInterval(-60), items: [], documentURL: nil)]) },
-            model: { Self.ok(Self.verdictPayload(), $0) })
+            model: { Self.ok(try Self.verdictPayload(), $0) })
         #expect(result.facts.joined().contains("PUBLIC-TODAY"))
     }
 
     @Test func throttlingMixedWithSuppressedAuthenticationDoesNotRequestAnOpinion() async throws {
         var calls = 0
-        let result = await run(supplemental: { symbol, at in
+        let result = try await run(supplemental: { symbol, at in
             .init(symbol: symbol, capturedAt: at, credentialGeneration: nil, pages: [
                 .init(query: .init(product: .news, subject: symbol, from: nil, through: nil), checkedAt: at,
                     credentialGeneration: nil, status: .unavailable(.throttled), records: [], excludedCount: 0, hasMore: false),
                 .init(query: .init(product: .consensusRatings, subject: symbol, from: nil, through: nil), checkedAt: at,
                     credentialGeneration: nil, status: .unavailable(.priorAuthenticationRejection(subject: "OTHER", checkedAt: at.addingTimeInterval(-30))),
                     records: [], excludedCount: 0, hasMore: false)])
-        }, model: { calls += 1; return Self.ok(Self.verdictPayload(), $0) })
+        }, model: { calls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(calls == 0 && result.verdict == nil)
     }
 
     @Test func staleSECCaptureCannotContributeMetadataAndSECReturnRechecksPermission() async throws {
-        let result = await run(filings: { _, at in .init(checkedAt: at.addingTimeInterval(-400), outcome: .answered,
+        let result = try await run(filings: { _, at in .init(checkedAt: at.addingTimeInterval(-400), outcome: .answered,
             filings: [.init(accessionNumber: "STALE-IDENTITY", form: "8-K", filingDate: at.addingTimeInterval(-500), acceptedAt: nil, items: [], documentURL: nil)]) },
-            model: { Self.ok(Self.verdictPayload(), $0) })
+            model: { Self.ok(try Self.verdictPayload(), $0) })
         #expect(!result.facts.joined().contains("STALE-IDENTITY"))
         #expect(result.coverage.first { $0.source == "SEC submissions metadata" }?.state == .stale)
         var allowed = true, calls = 0
-        _ = await run(allowed: { allowed }, filings: { _, at in allowed = false; return .init(checkedAt: at, outcome: .answered, filings: []) },
-            model: { calls += 1; return Self.ok(Self.verdictPayload(), $0) })
+        _ = try await run(allowed: { allowed }, filings: { _, at in allowed = false; return .init(checkedAt: at, outcome: .answered, filings: []) },
+            model: { calls += 1; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(calls == 0)
     }
 
     @Test func researchDisclosesForwardEarningsSECAndDatedLiquidityAndGaps() async throws {
-        let result = await run(model: { Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(model: { Self.ok(try Self.verdictPayload(), $0) })
         let facts = result.facts.joined(separator: "\n")
         #expect(facts.contains("Next earnings"))
         #expect(facts.contains("SEC submissions metadata"))
@@ -745,9 +757,9 @@ struct StockSageHorizonAnalyzeTests {
         var root = try #require(try JSONSerialization.jsonObject(with: Self.historyPayload()) as? [String: Any])
         root["ticker"] = "ACME.A"
         var calls = 0
-        let result = await run(listing: Self.listing("ACME.A"), history: try JSONSerialization.data(withJSONObject: root), model: {
+        let result = try await run(listing: Self.listing("ACME.A"), history: try JSONSerialization.data(withJSONObject: root), model: {
             calls += 1
-            return Self.ok(Self.verdictPayload(), $0)
+            return Self.ok(try Self.verdictPayload(), $0)
         })
         #expect(calls == 0 && result.verdict == nil)
         #expect(result.referenceClose != nil)
@@ -756,13 +768,13 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func entirelyThrottledSupplementalEvidenceDoesNotSpendAModelRequest() async throws {
         var calls = 0
-        let result = await run(supplemental: { symbol, at in
+        let result = try await run(supplemental: { symbol, at in
             .init(symbol: symbol, capturedAt: at, credentialGeneration: nil,
                 pages: [.init(query: .init(product: .news, subject: symbol, from: nil, through: nil), checkedAt: at,
                     credentialGeneration: nil, status: .unavailable(.throttled), records: [], excludedCount: 0, hasMore: false)])
         }, model: {
             calls += 1
-            return Self.ok(Self.verdictPayload(), $0)
+            return Self.ok(try Self.verdictPayload(), $0)
         })
         #expect(calls == 0 && result.verdict == nil)
         #expect(result.note.localizedCaseInsensitiveContains("throttl"))
@@ -772,7 +784,7 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func lmStudioResearchConstrainsTheRequiredAnswerShape() async throws {
         var dispatched = false
-        _ = await run(isOllama: false, model: { request in
+        _ = try await run(isOllama: false, model: { request in
             dispatched = true
             let object = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
             let format = try #require(object["response_format"] as? [String: Any])
@@ -798,7 +810,7 @@ struct StockSageHorizonAnalyzeTests {
     @Test func missingEvidenceIsRepairedWithoutChangingTheOpinion() async throws {
         var calls = 0
         let draft = #"{"action":"Hold","reason":"qualitative case","risk":"qualitative counter-case"}"#
-        let result = await run(model: { request in
+        let result = try await run(model: { request in
             calls += 1
             let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
             let messages = try #require(body["messages"] as? [[String: String]])
@@ -812,7 +824,7 @@ struct StockSageHorizonAnalyzeTests {
                     "message": ["content": draft], "done_reason": "stop"]), request)
             }
             #expect(messages.last?["content"]?.contains("Copy action, reason and risk EXACTLY") == true)
-            return Self.ok(Self.verdictPayload(), request)
+            return Self.ok(try Self.verdictPayload(), request)
         })
         #expect(calls == 2)
         #expect(result.verdict?.action == .hold)
@@ -826,7 +838,7 @@ struct StockSageHorizonAnalyzeTests {
         let reason = scenario == "numeric claim" ? "Expected profit 999%" : "qualitative case"
         let draft = try JSONSerialization.data(withJSONObject: ["action": "Hold", "reason": reason,
                                                                "risk": "qualitative counter-case"])
-        let result = await run(allowed: { allowed }, model: { request in
+        let result = try await run(allowed: { allowed }, model: { request in
             calls += 1
             if calls == 1 {
                 if scenario == "cancelled" { allowed = false }
@@ -849,7 +861,7 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func theRealPathProducesAResultAndNeverSendsAnOversizedPrompt() async throws {
         var sentSystem = "", sentUser = ""
-        let result = await run(model: { request in
+        let result = try await run(model: { request in
             let body = try #require(request.httpBody)
             let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
             let messages = try #require(object["messages"] as? [[String: String]])
@@ -858,7 +870,7 @@ struct StockSageHorizonAnalyzeTests {
             // The declared window must be the research one, not the interactive 4k default.
             let options = object["options"] as? [String: Any]
             #expect(options?["num_ctx"] as? Int == Server.researchContextTokens)
-            return Self.ok(Self.verdictPayload(), request)
+            return Self.ok(try Self.verdictPayload(), request)
         })
         // An oversized prompt is rejected at the seam, so a budget failure also surfaces here.
         #expect(!sentUser.isEmpty, "analyze() never reached the model")
@@ -878,7 +890,7 @@ struct StockSageHorizonAnalyzeTests {
     @Test(arguments: Research.Horizon.allCases, [true, false])
     func theRequestedHorizonAlwaysReachesTheModel(horizon: Research.Horizon, isOllama: Bool) async throws {
         var sentSystem = "", sentUser = ""
-        _ = await run(isOllama: isOllama, horizon: horizon, model: { request in
+        _ = try await run(isOllama: isOllama, horizon: horizon, model: { request in
             let object = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
             let messages = try #require(object["messages"] as? [[String: String]])
             sentSystem = try #require(messages.first(where: { $0["role"] == "system" })?["content"])
@@ -900,7 +912,7 @@ struct StockSageHorizonAnalyzeTests {
         let content = #"{"evidence":["F1"],"action":"Buy","reason":"Demand supports the case.","risk":"Earnings gap risk exists as the next report is in two weeks."}"#
         let payload = try JSONSerialization.data(withJSONObject: ["model": StockSageModelHarnessTests.ollamaFixtureModel,
             "message": ["content": content], "done_reason": "stop"])
-        let result = await run(horizon: .fortnight, next: { _, at in
+        let result = try await run(horizon: .fortnight, next: { _, at in
             .answered(.init(date: at.addingTimeInterval(60 * 86_400), confirmed: true))
         }, model: { Self.ok(payload, $0) })
         #expect(result.verdict == nil, "A date beyond the holding window became an imminent earnings claim")
@@ -908,12 +920,12 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     @Test func aTruncatedVerdictIsRefusedRatherThanPublished() async throws {
-        let truncated = try! JSONSerialization.data(withJSONObject: [
+        let truncated = try JSONSerialization.data(withJSONObject: [
             "model": StockSageModelHarnessTests.ollamaFixtureModel,
             "message": ["content": #"{"evidence":["F1"],"action":"Buy","reason":"cut off mid"#],
             "done_reason": "length",
         ])
-        let result = await run(model: { Self.ok(truncated, $0) })
+        let result = try await run(model: { Self.ok(truncated, $0) })
         #expect(result.verdict == nil, "a truncated answer became a published opinion")
         #expect(result.note.localizedCaseInsensitiveContains("output limit"))
     }
@@ -943,7 +955,7 @@ struct StockSageHorizonAnalyzeTests {
                 "choices": [["message": ["content": content], "finish_reason": truncated ? "length" : "stop"]]]), request)
         }
         var calibrationMessages: [[String: String]] = []
-        let calibration = await run(isOllama: false, news: news, model: { request in
+        let calibration = try await run(isOllama: false, news: news, model: { request in
             if request.httpMethod == "POST" {
                 let body = try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
                 calibrationMessages = try #require(body["messages"] as? [[String: String]])
@@ -963,7 +975,7 @@ struct StockSageHorizonAnalyzeTests {
         #expect(!Server.promptFits(system: system, user: unreserved, outputTokens: 384, contextTokens: 16384))
 
         var bodies: [[String: Any]] = []
-        let result = await run(isOllama: false, news: news, model: { request in
+        let result = try await run(isOllama: false, news: news, model: { request in
             if request.httpMethod == "POST" {
                 bodies.append(try #require(JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]))
             }
@@ -995,18 +1007,18 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     @Test func aModelFailureYieldsNoOpinionAndSaysSo() async throws {
-        let result = await run(model: { _ in throw URLError(.timedOut) })
+        let result = try await run(model: { _ in throw URLError(.timedOut) })
         #expect(result.verdict == nil)
         #expect(result.note.localizedCaseInsensitiveContains("no verified opinion"))
     }
 
     @Test func anUnparseableAnswerYieldsNoOpinion() async throws {
-        let garbage = try! JSONSerialization.data(withJSONObject: [
+        let garbage = try JSONSerialization.data(withJSONObject: [
             "model": StockSageModelHarnessTests.ollamaFixtureModel,
             "message": ["content": "I think you should buy it."],
             "done_reason": "stop",
         ])
-        let result = await run(model: { Self.ok(garbage, $0) })
+        let result = try await run(model: { Self.ok(garbage, $0) })
         #expect(result.verdict == nil)
         #expect(result.note.localizedCaseInsensitiveContains("no verified opinion"))
     }
@@ -1015,8 +1027,8 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func aNonUSDListingIsNeverAnalysed() async throws {
         var called = false
-        let result = await run(listing: Self.listing(currency: "eur"),
-                               model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(listing: Self.listing(currency: "eur"),
+                               model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called, "a non-USD listing reached the model")
         #expect(result.verdict == nil)
         #expect(result.note.localizedCaseInsensitiveContains("usd"))
@@ -1024,8 +1036,8 @@ struct StockSageHorizonAnalyzeTests {
 
     @Test func anUnsupportedTickerIsNeverAnalysed() async throws {
         var called = false
-        let result = await run(listing: Self.listing("not a ticker"),
-                               model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(listing: Self.listing("not a ticker"),
+                               model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called)
         #expect(result.verdict == nil)
     }
@@ -1035,21 +1047,21 @@ struct StockSageHorizonAnalyzeTests {
     @Test func staleOrMissingHistoryIsRefusedBeforeTheModel() async throws {
         var called = false
         // Bars that stop well over four days ago.
-        let stale = Self.historyPayload(bars: 90, endingDaysAgo: 30)
-        let staleResult = await run(history: stale,
-                                    model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let stale = try Self.historyPayload(bars: 90, endingDaysAgo: 30)
+        let staleResult = try await run(history: stale,
+                                    model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called, "stale history reached the model")
         #expect(staleResult.verdict == nil)
 
         called = false
-        let shortResult = await run(history: Self.historyPayload(bars: 5),
-                                    model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let shortResult = try await run(history: Self.historyPayload(bars: 5),
+                                    model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called, "a too-short history reached the model")
         #expect(shortResult.verdict == nil)
 
         called = false
-        let httpFailure = await run(historyStatus: 500,
-                                    model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let httpFailure = try await run(historyStatus: 500,
+                                    model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called, "a failed history request reached the model")
         #expect(httpFailure.verdict == nil)
         #expect(httpFailure.note.localizedCaseInsensitiveContains("history"))
@@ -1059,8 +1071,8 @@ struct StockSageHorizonAnalyzeTests {
     // publish an opinion formed under the old conditions.
     @Test func revokedPermissionStopsTheRequest() async throws {
         var called = false
-        let result = await run(allowed: { false },
-                               model: { called = true; return Self.ok(Self.verdictPayload(), $0) })
+        let result = try await run(allowed: { false },
+                               model: { called = true; return Self.ok(try Self.verdictPayload(), $0) })
         #expect(!called, "a disallowed request reached the model")
         #expect(result.verdict == nil)
     }
@@ -1068,7 +1080,7 @@ struct StockSageHorizonAnalyzeTests {
     // MARK: Research only — this path must never create an order or a position
 
     @Test func aBuyVerdictProducesResearchLevelsAndNoOrder() async throws {
-        let result = await run(model: { Self.ok(Self.verdictPayload(action: "Buy"), $0) })
+        let result = try await run(model: { Self.ok(try Self.verdictPayload(action: "Buy"), $0) })
         let verdict = try #require(result.verdict)
         #expect(verdict.action.rawValue == "Buy")
         // Levels are reference research output, explicitly not an order.
@@ -1077,7 +1089,7 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     @Test func coverageMapsLastHorizonCitationToItsExactOfferedSlot() async throws {
-        let result = await run(model: { request in
+        let result = try await run(model: { request in
             let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
             let messages = try #require(body["messages"] as? [[String: String]])
             let user = try #require(messages.last?["content"])
@@ -1096,14 +1108,14 @@ struct StockSageHorizonAnalyzeTests {
         #expect(coverage.missingOrUnknownRequiredKeys.contains("news.status"))
     }
 
-    @Test func oversizedMandatorySourceStatePreventsModelDispatch() async {
+    @Test func oversizedMandatorySourceStatePreventsModelDispatch() async throws {
         // Deliberately malformed oversized input at an injected boundary; no external client runs.
         let attempts = Array(repeating: StockSageNewsService.Attempt(provider: .massive, checkedAt: Date(),
             status: .notChecked(.notRequested)), count: 250)
         var calls = 0
-        let result = await run(news: { _ in .init(attempts: attempts) }, model: { request in
+        let result = try await run(news: { _ in .init(attempts: attempts) }, model: { request in
             calls += 1
-            return Self.ok(Self.verdictPayload(), request)
+            return Self.ok(try Self.verdictPayload(), request)
         })
         #expect(calls == 0 && result.verdict == nil)
         #expect(result.note.contains("mandatory horizon or source-status fact") || result.note.contains("Evidence exceeded the age limit"))
@@ -1116,7 +1128,7 @@ struct StockSageHorizonAnalyzeTests {
         let listing = Research.Listing(ticker: "ACME", name: "Fixture", market: "stocks", locale: "us",
                                        active: true, type: type, currency_name: "usd", primary_exchange: "XNYS")
         var sentUser = ""
-        let result = await run(listing: listing, model: { request in
+        let result = try await run(listing: listing, model: { request in
             let body = try #require(try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
             let messages = try #require(body["messages"] as? [[String: String]])
             sentUser = messages.last?["content"] ?? ""
@@ -1134,12 +1146,12 @@ struct StockSageHorizonAnalyzeTests {
     }
 
     @Test func anInvalidNumericClaimIsMarkedRejectedWithTheValidatorReason() async throws {
-        let invalid = try! JSONSerialization.data(withJSONObject: [
+        let invalid = try JSONSerialization.data(withJSONObject: [
             "model": StockSageModelHarnessTests.ollamaFixtureModel,
             "message": ["content": #"{"evidence":["F1"],"action":"Hold","reason":"Expected profit 999%","risk":"The setup can reverse."}"#],
             "done_reason": "stop",
         ])
-        let result = await run(model: { Self.ok(invalid, $0) })
+        let result = try await run(model: { Self.ok(invalid, $0) })
         #expect(result.verdict == nil)
         #expect(result.validationOutcome == .rejected)
         #expect(result.validationFailure == StockSageAIAssessment.ValidationFailure.foreignNumber.rawValue)

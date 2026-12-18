@@ -5,7 +5,11 @@ import Testing
 @MainActor @Suite("Benzinga pure contracts and bounded projections")
 struct StockSageBenzingaTests {
     typealias B = StockSageBenzinga
-    let now = try! Date.ISO8601FormatStyle().parse("2026-09-10T12:00:00Z")
+    let now: Date
+
+    init() throws {
+        now = try Date.ISO8601FormatStyle().parse("2026-09-10T12:00:00Z")
+    }
 
     private func query(_ product: B.Product, subject: String = "AAPL",
                        from: String? = nil, through: String? = nil) -> B.Query {

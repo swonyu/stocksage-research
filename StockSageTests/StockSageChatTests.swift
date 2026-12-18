@@ -757,15 +757,12 @@ struct StockSageChatTests {
                 let candidates = nativeAccessibilityElements(in: control).filter {
                     $0.accessibilityLabel?() == title && $0.accessibilityRole?() == .radioButton
                 }
-                let segment = candidates.compactMap { $0 as? NSObject }.first {
-                    $0.accessibilityActionNames().contains(.press)
-                }
+                let segment = candidates.first { $0.isAccessibilitySelectorAllowed?(#selector(NSView.accessibilityPerformPress)) == true }
                 if segment == nil { printNativeActions(in: control, context: "native portfolio picker \(title)") }
                 let action = try #require(segment, "The native segment must advertise AXPress")
                 printNativeAction(action, context: "native portfolio picker \(title)")
-                action.accessibilityPerformAction(.press)
-                // The following waits assert the actual rendered page changed; an AX action
-                // returning void is never treated as proof that navigation succeeded.
+                try pressNativeSegment(action, in: control, index: index)
+                // The following waits also assert that the rendered page changed.
             }
             try selectPage("Journal")
             try await waitFor { !fields(in: root).contains { $0.placeholderString == "Cost per share" } }
@@ -1640,7 +1637,7 @@ struct StockSageChatTests {
         let started = research.start(.week, allowed: { true }, universe: {
             .init(["AAPL", "MSFT", "NVDA", "AMD", "META", "RKLB", "FAIL"].map(listing))
         }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: ["RKLB", "AAPL", "MSFT", "NVDA", "AMD"], horizon: horizon))
+            .fixture(scan: scan, symbols: ["RKLB", "AAPL", "MSFT", "NVDA", "AMD"], horizon: horizon)
         }, analyze: { item in
             if item.ticker == "RKLB" { await withCheckedContinuation { held = $0 } }
             let verdict: StockSageAIAssessment.Verdict? = item.ticker == "FAIL" ? nil
@@ -2004,7 +2001,7 @@ struct StockSageChatTests {
         var held: CheckedContinuation<Void, Never>?
         let started = research.start(.week, allowed: { true }, universe: { .init(["AAPL", "MSFT", "NVDA", "AMD"].map(listing), receipt: receipt) }, rank: { scan, horizon in
             if state == "comparing" { await withCheckedContinuation { held = $0 } }
-            return .success(.fixture(scan: scan, symbols: ["AAPL"], horizon: horizon))
+            return .fixture(scan: scan, symbols: ["AAPL"], horizon: horizon)
         }, analyze: { item in
             if isChecking { await withCheckedContinuation { held = $0 } }
             let action: TradeAdvice.Action? = ["AAPL": .buy, "NVDA": .hold, "AMD": .avoid][item.ticker]
@@ -2138,24 +2135,16 @@ struct StockSageChatTests {
                     var route = "modern AXIncrement"
                     var dispatched = scroller.accessibilityPerformIncrement()
                     if !dispatched {
-                        // This AppKit version also exposes native actions through the
-                        // public informal AX protocol (as for Portfolio's segments).
-                        let actions = scroller.accessibilityActionNames()
-                        if actions.contains(.increment) {
-                            scroller.accessibilityPerformAction(.increment)
-                            route = "advertised legacy AXIncrement"
-                            dispatched = true
-                        } else if scroller.accessibilityIsAttributeSettable(.value) {
-                            let current = try #require(scroller.accessibilityAttributeValue(.value) as? NSNumber).doubleValue
-                            // NSScroller positions are normalized 0...1. AppKit exposes
-                            // AXValue as settable here but omits optional AXMin/MaxValue.
+                        let settable = scroller.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityValue(_:)))
+                        if settable {
+                            let current = try #require(scroller.accessibilityValue() as? NSNumber).doubleValue
+                            // NSScroller positions are normalized 0...1. AXMin/MaxValue are optional.
                             try #require(current.isFinite && current >= 0 && current < 1)
-                            let next = min(1, current + 0.25)
-                            scroller.accessibilitySetValue(NSNumber(value: next), forAttribute: .value)
-                            route = "settable legacy AXValue"
+                            scroller.setAccessibilityValue(NSNumber(value: min(1, current + 0.25)))
+                            route = "settable AXValue"
                             dispatched = true
                         }
-                        print("NATIVE_HORIZONTAL_AX route=\(route) advertised=\(actions.map(\.rawValue)) valueSettable=\(scroller.accessibilityIsAttributeSettable(.value))")
+                        print("NATIVE_HORIZONTAL_AX route=\(route) valueSettable=\(settable)")
                     }
                     if !dispatched {
                         print("NATIVE_HORIZONTAL_SCROLL width=\(width) table=\(table.frame) visible=\(table.visibleRect) clip=\(tableScroll.contentView.bounds) target=\(table.rect(ofColumn: targetColumn)) knob=\(scroller.doubleValue) proportion=\(scroller.knobProportion) scroller=\(scroller.frame) hidden=\(scroller.isHidden)")
@@ -2227,7 +2216,7 @@ struct StockSageChatTests {
                       currency_name: "usd", primary_exchange: "XNAS")
             })
         }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: [], horizon: horizon))
+            .fixture(scan: scan, symbols: [], horizon: horizon)
         }, analyze: { item in
             let first = item.ticker == "SYNA"
             return .init(verdict: .init(action: .buy,
@@ -2330,7 +2319,7 @@ struct StockSageChatTests {
             .init([.init(ticker: "AAPL", name: "Synthetic Apple", market: "stocks", locale: "us",
                          active: true, type: "CS", currency_name: "usd", primary_exchange: "XNAS")])
         }, rank: { scan, horizon in
-            .success(.fixture(scan: scan, symbols: filter == .all ? [] : ["AAPL"], horizon: horizon))
+            .fixture(scan: scan, symbols: filter == .all ? [] : ["AAPL"], horizon: horizon)
         }, analyze: { _ in
             await withCheckedContinuation { held = $0 }
             return .init(verdict: .init(action: filter == .all ? .hold : .buy, reason: "Synthetic interpretation", risk: "Synthetic risk", evidence: []),
@@ -2508,9 +2497,8 @@ struct StockSageChatTests {
             })
             let coverage = try #require(nativeAccessibilityElements(in: picker).first {
                 $0.accessibilityLabel?() == "Coverage" && $0.accessibilityRole?() == .radioButton
-            } as? NSObject)
-            try #require(coverage.accessibilityActionNames().contains(.press))
-            coverage.accessibilityPerformAction(.press)
+            })
+            try pressNativeSegment(coverage, in: picker, index: 1)
             _ = try await revealFormContent("screener.news.coverage.TAB", in: sheet)
             #expect(nativeAccessibilityText(in: sheet).contains("unavailable (entitlement)"))
             _ = try await revealFormContent("screener.news.coverage.TAC", in: sheet)
@@ -3025,7 +3013,7 @@ struct StockSageChatTests {
             try #require(ready())
         }
         try await waitFor { probe.chatAppearances == 1 }
-        weak var original: StockSageChatSession? = probe.session
+        weak let original: StockSageChatSession? = probe.session
         try #require(original != nil && original?.turns.isEmpty == true && original?.storageError == nil)
         let captured = snapshot()
         let id = try #require(original?.begin(question: "Explain uncertainty", snapshot: captured, model: "fixture"))
@@ -3207,6 +3195,15 @@ struct StockSageChatTests {
 
     // SwiftUI's native AX proxies can implement these public Objective-C methods
     // without declaring NSAccessibilityProtocol conformance.
+    private func pressNativeSegment(_ segment: AnyObject, in control: NSSegmentedControl, index: Int) throws {
+        let selector = #selector(NSView.accessibilityPerformPress)
+        try #require(segment.isAccessibilitySelectorAllowed?(selector) == true, "The native segment must allow AXPress")
+        // AppKit can return false even after dispatching the action. Check the
+        // actual selection here and the resulting SwiftUI content in the caller.
+        let result = segment.accessibilityPerformPress?()
+        try #require(result != nil && control.selectedSegment == index)
+    }
+
     private func nativeAccessibilityElements(in root: Any, excludingResearchTableDescendants: Bool = false) -> [AnyObject] {
         var elements: [AnyObject] = []
         var seen: Set<ObjectIdentifier> = []
@@ -3223,11 +3220,6 @@ struct StockSageChatTests {
 
             for child in object.accessibilityChildren?() ?? [] { visit(child) }
             if let native = object as? NSObject {
-                if native.responds(to: NSSelectorFromString("accessibilityAttributeValue:")) {
-                    for child in native.accessibilityAttributeValue(.children) as? [Any] ?? [] {
-                        visit(child)
-                    }
-                }
                 let selector = NSSelectorFromString("accessibilityChildrenInNavigationOrder")
                 if native.responds(to: selector) {
                     // This public getter returns an ObjC array. Preserve the existing raw

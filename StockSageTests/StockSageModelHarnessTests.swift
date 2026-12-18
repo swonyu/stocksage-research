@@ -104,9 +104,9 @@ struct StockSageModelHarnessTests {
 
     // MARK: Every real caller's own instructions must fit its declared window
 
-    @Test func everyEvidenceHeavyCallerFitsItsDeclaredWindow() {
+    @Test func everyEvidenceHeavyCallerFitsItsDeclaredWindow() throws {
         let research = S.researchContextTokens
-        let strictConfig = try! #require(S.config(url: S.lmStudioURL, model: S.gemmaModel))
+        let strictConfig = try #require(S.config(url: S.lmStudioURL, model: S.gemmaModel))
         #expect(strictConfig.requiresStrictOutput)
         let callers: [(name: String, system: String, outputTokens: Int, context: Int)] = [
             ("assessment", StockSageAIAssessment.instructions, 240, research),

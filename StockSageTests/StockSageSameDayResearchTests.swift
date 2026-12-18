@@ -96,7 +96,8 @@ import AppKit
     func check(_ symbol: String) throws -> S.Check {
         var check = S.Check(symbol: symbol, name: symbol, at: now, note: "Qualified fixture")
         check.action = "Buy"; check.reason = "Observed support"; check.risk = "Reversal remains possible"
-        check.scenario = try #require(S.scenario(bars(), quote: quote(), at: now))
+        let scenario = try #require(S.scenario(bars(), quote: quote(), at: now))
+        check.scenario = scenario
         check.expiresAt = now.addingTimeInterval(120)
         check.qualified = true
         return check

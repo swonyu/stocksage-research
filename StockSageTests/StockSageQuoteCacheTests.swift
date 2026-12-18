@@ -83,7 +83,7 @@ struct StockSageQuoteCacheTests {
         #expect(decoded.symbols(marketFor: { _ in "NASDAQ" })[0].latest?.massiveTradeSequence == nil)
     }
 
-    @Test func roundTripsAndRebuildsSymbolsLosslessly() {
+    @Test func roundTripsAndRebuildsSymbolsLosslessly() throws {
         let t = Date(timeIntervalSince1970: 1_700_000_000)
         let cache = StockSageQuoteCache(entries: [
             .init(symbol: "AAPL", price: 110, previousClose: 100, time: t),
@@ -91,8 +91,8 @@ struct StockSageQuoteCacheTests {
         ], savedAt: t)
 
         // Codable round-trip is exact (default Date strategy).
-        let data = try! JSONEncoder().encode(cache)
-        let back = try! JSONDecoder().decode(StockSageQuoteCache.self, from: data)
+        let data = try JSONEncoder().encode(cache)
+        let back = try JSONDecoder().decode(StockSageQuoteCache.self, from: data)
         #expect(back == cache)
 
         // Rebuild rows — latest price, change%, and label preserved.
@@ -110,15 +110,15 @@ struct StockSageQuoteCacheTests {
         #expect(rebuilt.entries.first { $0.symbol == "AAPL" }?.marketTime == nil)   // no marketTime supplied in the source cache
     }
 
-    @Test func roundTripPreservesMarketTimeAndUnstalesFreshCache() {
+    @Test func roundTripPreservesMarketTimeAndUnstalesFreshCache() throws {
         let mt = Date(timeIntervalSince1970: 1_700_000_000)
         let c = StockSageQuoteCache(entries: [
             .init(symbol: "AAPL", price: 110, previousClose: 100, time: mt, marketTime: mt)
         ], savedAt: mt)
 
         // Codable round-trip preserves marketTime.
-        let data = try! JSONEncoder().encode(c)
-        let back = try! JSONDecoder().decode(StockSageQuoteCache.self, from: data)
+        let data = try JSONEncoder().encode(c)
+        let back = try JSONDecoder().decode(StockSageQuoteCache.self, from: data)
         #expect(back == c)
         #expect(back.entries.first?.marketTime == mt)
 
@@ -140,7 +140,7 @@ struct StockSageQuoteCacheTests {
         #expect(legacyRow.isStale(asOf: Date(timeIntervalSince1970: 0)) == true)
     }
 
-    @Test func roundTripPreservesIsNewListingFlag() {
+    @Test func roundTripPreservesIsNewListingFlag() throws {
         let t = Date(timeIntervalSince1970: 1_700_000_000)
         let cache = StockSageQuoteCache(entries: [
             .init(symbol: "NEWCO", price: 42, previousClose: 42, time: t, isNewListing: true),
@@ -148,8 +148,8 @@ struct StockSageQuoteCacheTests {
         ], savedAt: t)
 
         // Codable round-trip preserves the flag.
-        let data = try! JSONEncoder().encode(cache)
-        let back = try! JSONDecoder().decode(StockSageQuoteCache.self, from: data)
+        let data = try JSONEncoder().encode(cache)
+        let back = try JSONDecoder().decode(StockSageQuoteCache.self, from: data)
         #expect(back == cache)
         #expect(back.entries.first { $0.symbol == "NEWCO" }?.isNewListing == true)
         #expect(back.entries.first { $0.symbol == "AAPL" }?.isNewListing == false)

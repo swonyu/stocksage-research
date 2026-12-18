@@ -7,7 +7,11 @@ struct StockSageInsiderActivityPresentationTests {
     typealias P = StockSageInsiderActivityPresentation
     typealias Events = StockSageMassiveEvents
 
-    private let checkedAt = try! Date.ISO8601FormatStyle().parse("2026-09-16T12:00:00Z")
+    private let checkedAt: Date
+
+    init() throws {
+        checkedAt = try Date.ISO8601FormatStyle().parse("2026-09-16T12:00:00Z")
+    }
 
     private func transaction(_ direction: Events.InsiderTransaction.Direction,
                              owner: String = "A. Director", role: String? = "Director",
@@ -160,10 +164,10 @@ struct StockSageInsiderActivityPresentationTests {
 
     // Plan disclosure is displayed as supplied. Drawing any conclusion from it would be inferring
     // motive, which Form 4 never states.
-    @Test func aPlanDisclosureIsCarriedWithoutAnyMotiveLanguage() {
+    @Test func aPlanDisclosureIsCarriedWithoutAnyMotiveLanguage() throws {
         let rows = [event(transaction(.sale, plan: true))]
         let state = P.state(for: prediction(evidence: observation(events: rows), coverageState: "answered"))
-        let row = try! #require(state.transactions.first)
+        let row = try #require(state.transactions.first)
         #expect(row.planReported == true && row.intent == .unknown)
         let text = state.headline.lowercased()
         for motive in ["routine", "not bearish", "pre-planned sale is", "momentum", "confidence", "signal"] {

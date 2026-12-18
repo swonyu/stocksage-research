@@ -21,8 +21,9 @@ struct StockSageResearchHistoryTests {
         var source = qualifiedResult(listing.ticker, at: result.at, qualified: false, horizon: .week)
         source.model = StockSageLocalModelServer.gemmaModel; source.validationOutcome = .validated
         result.model = source.model
-        result.priorAssessment = try #require(StockSageHorizonResearch.PriorAssessment.capture(symbol: listing.ticker,
+        let prior = try #require(StockSageHorizonResearch.PriorAssessment.capture(symbol: listing.ticker,
             result: source, sourceScanAt: originalRun.startedAt, through: originalRun.completedAt))
+        result.priorAssessment = prior
         result.priorAssessmentNote = "Earlier validated week opinion supplied as context, not evidence."
         scan.results[listing.ticker] = result
         let run = History.snapshot(startedAt: originalRun.startedAt, completedAt: originalRun.completedAt,
@@ -144,10 +145,10 @@ struct StockSageResearchHistoryTests {
         let visible = try #require(scan.deterministicRanking)
         let selected = Array(visible.ranked.prefix(4).map(\.symbol))
             + [try #require(scan.listings.first { listing in !visible.ranked.contains { $0.symbol == listing.ticker } }).ticker]
+        let text = String(decoding: try JSONEncoder().encode(["symbols": selected]), as: UTF8.self)
         let outcome = await StockSageResearchRanking.rank(scan: scan, horizon: .fortnight,
             config: .init(baseURL: URL(string: "http://127.0.0.1:1234")!, model: "offline-fixture"), isOllama: false,
             allowed: { true }, completion: { _, _, _ in
-                let text = String(data: try! JSONEncoder().encode(["symbols": selected]), encoding: .utf8)!
                 return .success(.init(text: text, diagnostic: .init(finish: .stop), model: "offline-fixture"))
             })
         scan.ranking = try outcome.get(); scan.rankingFailure = nil
@@ -395,7 +396,7 @@ struct StockSageResearchHistoryTests {
                 referenceClose: (value: 200, at: date("2026-09-11T04:00:00Z")))
         }
         let rankedSymbols = ["ACME5", "ACME3", "ACME6", "ACME1", "ACME4"]
-        scan.ranking = StockSageResearchRanking.Receipt.fixture(scan: scan, symbols: rankedSymbols,
+        scan.ranking = try StockSageResearchRanking.Receipt.fixture(scan: scan, symbols: rankedSymbols,
             horizon: .fortnight, at: date("2026-09-14T20:59:59Z"))
         let snapshot = History.snapshot(startedAt: try #require(scan.at), completedAt: date("2026-09-14T21:00:00Z"),
             horizon: .fortnight, scan: scan)
@@ -938,7 +939,7 @@ struct StockSageResearchHistoryTests {
             facts: ["Source fact"], note: "Unvalidated", model: "fixture",
             referenceClose: (value: 200, at: date("2026-09-11T04:00:00Z")))
         let started = research.start(.week, allowed: { true }, universe: { .init([listing]) },
-            rank: { scan, horizon in .success(.fixture(scan: scan, symbols: ["ACME"], horizon: horizon, at: Date())) },
+            rank: { scan, horizon in .fixture(scan: scan, symbols: ["ACME"], horizon: horizon, at: Date()) },
             analyze: { _ in var current = result; current.at = Date(); return current })
         #expect(started)
         var deadline = ContinuousClock.now.advanced(by: .seconds(2))
@@ -1481,7 +1482,7 @@ extension StockSageResearchHistoryTests {
         let originalBytes = try Data(contentsOf: checkpointURL)
         var ranked = scan
         ranked.rankingFailure = nil
-        ranked.ranking = .fixture(scan: scan, symbols: ["S003", "S002", "S001", "S000"], horizon: .fortnight, at: pending.completedAt.addingTimeInterval(10))
+        ranked.ranking = try .fixture(scan: scan, symbols: ["S003", "S002", "S001", "S000"], horizon: .fortnight, at: pending.completedAt.addingTimeInterval(10))
         let saved = History.snapshot(id: pending.id, startedAt: pending.startedAt, completedAt: pending.completedAt.addingTimeInterval(11), horizon: .fortnight, scan: ranked)
         try #require(history.record(saved))
         let restored = try #require(History(storageURL: url, defaults: defaults).completedScan(horizon: .fortnight))
@@ -1691,9 +1692,14 @@ extension StockSageResearchHistoryTests {
                     let right = preferred.firstIndex(of: $1) ?? Int.max
                     return left == right ? $0 < $1 : left < right
                 }.prefix(5)
-                let bytes = try! JSONSerialization.data(withJSONObject: ["symbols": Array(selected)])
-                return .success(.init(text: String(decoding: bytes, as: UTF8.self),
-                    diagnostic: .init(finish: .stop), model: "offline-ranking-fixture"))
+                do {
+                    let bytes = try JSONSerialization.data(withJSONObject: ["symbols": Array(selected)])
+                    return .success(.init(text: String(decoding: bytes, as: UTF8.self),
+                        diagnostic: .init(finish: .stop), model: "offline-ranking-fixture"))
+                } catch {
+                    Issue.record(error, "Could not encode the ranking response")
+                    return .failure(.init(diagnostic: .init(category: .responseShape)))
+                }
             })
         let ranking = try outcome.get()
         #expect(StockSageResearchRanking.valid(ranking) && ranking.rounds.count > 1)
@@ -2706,7 +2712,7 @@ extension StockSageResearchHistoryTests {
             outcome: .answered, event: event, insiderEvents: [event], insiderOmittedRecordCount: 0)
         scan.results[symbol]?.coverage.append(.init(source: E.Feed.insider.source, state: .answered, checkedAt: at))
         scan.results[symbol]?.factClasses = [.insider, .coverageGap]
-        scan.ranking = .fixture(scan: scan, symbols: Array(scan.listings.prefix(4)).map(\.ticker), horizon: .fortnight, at: original.completedAt)
+        scan.ranking = try .fixture(scan: scan, symbols: Array(scan.listings.prefix(4)).map(\.ticker), horizon: .fortnight, at: original.completedAt)
         scan.rankingFailure = nil
         let first = History.snapshot(startedAt: original.startedAt, completedAt: original.completedAt,
             horizon: .fortnight, scan: scan)
